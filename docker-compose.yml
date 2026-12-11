@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:17.12-alpine3.25
+    environment:
+      POSTGRES_DB: ${DB_NAME:-close_recon}
+      POSTGRES_USER: ${DB_USER:-close_recon}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-replace_with_local_dev_password}
+    ports: ["${DB_PORT:-5442}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-close_recon} -d ${DB_NAME:-close_recon}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+  kafka:
+    image: apache/kafka:4.4.0
+    hostname: kafka
+    ports: ["${KAFKA_PORT:-19092}:19092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_PORT:-19092}
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+  service:
+    build:
+      context: .
+      dockerfile: crw-service/Dockerfile
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-close_recon}
+      DB_USER: ${DB_USER:-close_recon}
+      DB_PASSWORD: ${DB_PASSWORD:-replace_with_local_dev_password}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CRW_PREPARER_PASSWORD: ${CRW_PREPARER_PASSWORD:-replace_with_preparer_password}
+      CRW_REVIEWER_PASSWORD: ${CRW_REVIEWER_PASSWORD:-replace_with_reviewer_password}
+      CRW_APPROVER_PASSWORD: ${CRW_APPROVER_PASSWORD:-replace_with_approver_password}
+    ports: ["${APP_PORT:-8090}:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_started}
+  simulator:
+    build:
+      context: .
+      dockerfile: crw-simulator/Dockerfile
+    profiles: [simulator]
+volumes: {}

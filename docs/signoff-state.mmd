@@ -1,0 +1,17 @@
+stateDiagram-v2
+  [*] --> OPEN
+  OPEN --> PREPARED: prepare (preparer)
+  PREPARED --> REVIEWED: review (reviewer)
+  PREPARED --> OPEN: reject (reviewer, comment)
+  REVIEWED --> APPROVED: approve (approver)
+  REVIEWED --> OPEN: reject (approver, comment)
+  APPROVED --> LOCKED: lock (system, same transaction)
+  OPEN --> STALE: new effective run
+  PREPARED --> STALE: new effective run
+  REVIEWED --> STALE: new effective run
+  OPEN --> ABANDONED: abandon reopen (approver)
+  PREPARED --> ABANDONED: abandon reopen (approver)
+  REVIEWED --> ABANDONED: abandon reopen (approver)
+  STALE --> [*]
+  LOCKED --> [*]
+  ABANDONED --> [*]

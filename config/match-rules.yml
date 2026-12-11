@@ -1,0 +1,29 @@
+reconTypes:
+  R1:
+    quantityAbsolute: 0.001
+    priceBasisPoints: 5
+    amountAbsolute: 0.01
+    amountPercent: 0.01
+    dateBusinessDays: 0
+    currencyTolerance: 0
+  R2A:
+    quantityAbsolute: 0
+    priceBasisPoints: 0
+    amountAbsolute: 0.01
+    amountPercent: 0.0001
+    dateBusinessDays: 0
+    currencyTolerance: 0
+  R2B:
+    quantityAbsolute: 0
+    priceBasisPoints: 0
+    amountAbsolute: 0.02
+    amountPercent: 0.0002
+    dateBusinessDays: 1
+    currencyTolerance: 0
+  R3:
+    quantityAbsolute: 0.001
+    priceBasisPoints: 2
+    amountAbsolute: 0.01
+    amountPercent: 0.0001
+    dateBusinessDays: 1
+    currencyTolerance: 0

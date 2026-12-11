@@ -1,0 +1,18 @@
+flowchart LR
+  SIM[crw-simulator] --> FEEDS[[5 feed topics]]
+  SIM --> CTL[[recon.control.v1 batch manifests]]
+  subgraph crw-service
+    C[consumers - S1] --> STG[(immutable staging)]
+    C -. invalid .-> DLT[[feed DLT topics]]
+    CTL2[manifest consumer - S1] --> MAN[(batch_manifest)]
+    STG & MAN --> CMP{completeness per fund date recon type}
+    CMP --> RUN[recon run]
+    RUN --> DQ[DQ - S3] --> M[K1 matcher and episodes]
+    M --> RES[(run match break episode)]
+    RES --> SO[K2 close versions and sign-off]
+    SO --> AUD[(audit_event)]
+    SO --> OB[(outbox)] --> PUB[publisher - S7] --> EV[[recon.events.v1]]
+    RES --> RPT[reports]
+  end
+  FEEDS --> C
+  CTL --> CTL2

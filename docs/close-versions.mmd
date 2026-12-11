@@ -1,0 +1,10 @@
+flowchart TD
+  A[Close] --> V1[Version 1 OPEN]
+  V1 --> P[PREPARED]
+  P --> R[REVIEWED]
+  R --> AP[APPROVED]
+  AP --> L1[LOCKED immutable]
+  L1 --> EX[Late data exception]
+  EX --> V2[Version 2 OPEN on new run]
+  V2 --> L2[LOCKED immutable]
+  L1 -. append-only supersession .-> L2

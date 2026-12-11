@@ -1,0 +1,7 @@
+.env
+runs/
+*.db
+target/
+node_modules/
+**/target/
+.m2repo/
