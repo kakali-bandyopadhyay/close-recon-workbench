@@ -1,1 +1,11 @@
 # Design
+
+## Ingest
+
+Feed values use the schema-version-1 snake_case envelope and topic/source/record-type mappings in `config/expected-sources.yml`. Required staging fields and enum values are checked before storage; malformed or invalid values go to the source topic's `.DLT` topic. The five feed listeners and the `recon.control.v1` manifest listener use the `crw-ingest` group, manual immediate acknowledgement, and acknowledge only after the transactional ingest service returns. Transient and recoverable database failures retry three times before dead-letter routing.
+
+`payload_sha256` is the SHA-256 of canonical JSON for the payload object alone; a missing or null payload is `{}`. Canonical JSON sorts object keys, retains array order, and writes decimal numbers without exponent notation or insignificant trailing zeroes. A repeated `(source_id, message_id)` is a duplicate only when the payload hash and identity fields (`record_type`, `fund_id`, `as_of_date`, `batch_id`, `action`, `corrects`) match. Otherwise it is recorded as a message conflict. Batch and trigger input digests hash sorted `<message_id>:<payload_sha256>\n` lines.
+
+The `ingest_message` primary key `(source_id, message_id)` is the cross-staging-table idempotency key. Ingest transactions take a PostgreSQL advisory transaction lock over `fund_id|as_of_date` before evaluating batches, corrections, completeness, and triggers. A `COMPLETE` trigger is inserted once per digest when every required source for a reconciliation type is complete. `ORPHAN_CORRECTION`, sequence-gap, incomplete-manifest, and completeness issues clear when their defining condition is resolved; message identity, manifest mismatch, duplicate-base, and correction-conflict issues remain for review.
+
+Testcontainers are Spring `@ServiceConnection` beans in one imported test configuration so Spring shuts down listeners and producers before the containers. The test-only `org.springframework.boot:spring-boot-testcontainers` dependency enables those service connections; the producer physical close timeout is capped at two seconds. S1 adds `V2__ingest_state.sql`; the later v0.7.x Phase 1b migration also called V2 in its plan and must take the next free migration number when that work begins.
