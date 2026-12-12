@@ -1,29 +1,29 @@
 reconTypes:
   R1:
-    quantityAbsolute: 0.001
-    priceBasisPoints: 5
-    amountAbsolute: 0.01
-    amountPercent: 0.01
-    dateBusinessDays: 0
-    currencyTolerance: 0
+    quantityAbsolute: 0.001 # absolute quantity units
+    priceBasisPoints: 5 # basis points
+    amountAbsolute: 0.01 # native currency units
+    amountRelative: 0.01 # fraction of |internal amount| (unitless)
+    dateBusinessDays: 0 # business days
+    currencyTolerance: 0 # currency-code mismatches allowed
   R2A:
-    quantityAbsolute: 0
-    priceBasisPoints: 0
-    amountAbsolute: 0.01
-    amountPercent: 0.0001
-    dateBusinessDays: 0
-    currencyTolerance: 0
+    quantityAbsolute: 0 # absolute quantity units
+    priceBasisPoints: 0 # basis points
+    amountAbsolute: 0.01 # native currency units
+    amountRelative: 0.0001 # fraction of |internal amount| (unitless)
+    dateBusinessDays: 0 # business days
+    currencyTolerance: 0 # currency-code mismatches allowed
   R2B:
-    quantityAbsolute: 0
-    priceBasisPoints: 0
-    amountAbsolute: 0.02
-    amountPercent: 0.0002
-    dateBusinessDays: 1
-    currencyTolerance: 0
+    quantityAbsolute: 0 # absolute quantity units
+    priceBasisPoints: 0 # basis points
+    amountAbsolute: 0.02 # native currency units
+    amountRelative: 0.0002 # fraction of |internal amount| (unitless)
+    dateBusinessDays: 1 # business days
+    currencyTolerance: 0 # currency-code mismatches allowed
   R3:
-    quantityAbsolute: 0.001
-    priceBasisPoints: 2
-    amountAbsolute: 0.01
-    amountPercent: 0.0001
-    dateBusinessDays: 1
-    currencyTolerance: 0
+    quantityAbsolute: 0.001 # absolute quantity units
+    priceBasisPoints: 2 # basis points
+    amountAbsolute: 0.01 # native currency units
+    amountRelative: 0.0001 # fraction of |internal amount| (unitless)
+    dateBusinessDays: 1 # business days
+    currencyTolerance: 0 # currency-code mismatches allowed

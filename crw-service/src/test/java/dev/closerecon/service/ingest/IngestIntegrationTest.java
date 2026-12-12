@@ -259,7 +259,7 @@ class IngestIntegrationTest {
 
     @Test void lockedCloseMarksLaterFeedAsLate() {
         LocalDate date=LocalDate.parse("2027-01-04");String run="a".repeat(64);UUID close=UUID.randomUUID();
-        jdbc.update("insert into recon_run(id,fund_id,recon_type,as_of_date,status,xref_snapshot_id,fx_snapshot_id,calendar_snapshot_id,expected_sources_snapshot_id,match_rules_snapshot_id,matcher_build_id) values (?,?,?,?,?,?,?,?,?,?,?)",run,"EQUITY_LS","R3",date,"COMPLETE","b".repeat(64),"c".repeat(64),"d".repeat(64),"e".repeat(64),"f".repeat(64),"1".repeat(64));
+        jdbc.update("insert into recon_run(id,fund_id,recon_type,as_of_date,status,xref_snapshot_id,fx_snapshot_id,calendar_snapshot_id,expected_sources_snapshot_id,match_rules_snapshot_id,matcher_build_id,input_digest,git_commit) values (?,?,?,?,?,?,?,?,?,?,?,?,?)",run,"EQUITY_LS","R3",date,"COMPLETE","b".repeat(64),"c".repeat(64),"d".repeat(64),"e".repeat(64),"f".repeat(64),"1".repeat(64),"0".repeat(64),"none");
         jdbc.update("insert into close(id,fund_id,recon_type,as_of_date) values (?,?,?,?)",close,"EQUITY_LS","R3",date);
         jdbc.update("insert into close_version(id,close_id,version_no,run_id,status) values (?,?,?,?,?)",UUID.randomUUID(),close,1,run,"LOCKED");
         Fixture f=feed("INT_TRD","TRADE_ALLOCATION","EQUITY_LS",date,UUID.randomUUID(),null,null,tradePayload());ingest.acceptFeed(f.topic,0,1,f.json);

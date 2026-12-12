@@ -235,11 +235,11 @@ public class IngestStateService {
                 .param("id",UUID.randomUUID()).param("c",code).param("s",source).param("f",fund).param("d",date).param("t",type).param("b",batch).param("scope",scope).param("ids",toJson(ids)).param("details",toJson(details)).update();
     }
     private void clearIssue(String code,String fund,LocalDate date,String exactScope){
-        jdbc.sql("UPDATE ingest_issue SET status='CLEARED',cleared_at=:now WHERE code=:c AND fund_id=:f AND as_of_date=:d AND status='OPEN' AND (scope_key=:scope OR scope_key LIKE :prefix)")
-                .param("now",ts(Instant.now(clock))).param("c",code).param("f",fund).param("d",date).param("scope",exactScope).param("prefix",exactScope+"%").update();
+        jdbc.sql("UPDATE ingest_issue SET status='CLEARED',cleared_at=:now WHERE code=:c AND fund_id=:f AND as_of_date=:d AND status='OPEN' AND (scope_key=:scope OR starts_with(scope_key,:prefix))")
+                .param("now",ts(Instant.now(clock))).param("c",code).param("f",fund).param("d",date).param("scope",exactScope).param("prefix",exactScope).update();
     }
     private void clearCompleteness(String fund,LocalDate date,String source){jdbc.sql("UPDATE ingest_issue SET status='CLEARED',cleared_at=:now WHERE code='COMPLETENESS' AND fund_id=:f AND as_of_date=:d AND source_id=:s AND status='OPEN'").param("now",ts(Instant.now(clock))).param("f",fund).param("d",date).param("s",source).update();}
-    private void clearIncompleteManifestIssue(String fund,LocalDate date,String scope){jdbc.sql("UPDATE ingest_issue SET status='CLEARED',cleared_at=:now WHERE code='MANIFEST_MISMATCH' AND fund_id=:f AND as_of_date=:d AND scope_key=:scope AND status='OPEN' AND details->>'reason'='INCOMPLETE'").param("now",ts(Instant.now(clock))).param("f",fund).param("d",date).param("scope",scope).update();}
+    private void clearIncompleteManifestIssue(String fund,LocalDate date,String scope){jdbc.sql("UPDATE ingest_issue SET status='CLEARED',cleared_at=:now WHERE code='MANIFEST_MISMATCH' AND fund_id=:f AND as_of_date=:d AND scope_key=:scope AND status='OPEN' AND details->>'reason' IN ('INCOMPLETE','UNDECLARED_BATCH')").param("now",ts(Instant.now(clock))).param("f",fund).param("d",date).param("scope",scope).update();}
     private void recordManifestConflict(IngestMessages.Manifest m,ValidatedManifest v,String reason){
         jdbc.sql("INSERT INTO manifest_conflict(source_id,fund_id,as_of_date,batch_seq,batch_id,raw_manifest,reason) VALUES (:s,:f,:d,:seq,:id,CAST(:raw AS jsonb),:r)")
                 .param("s",m.source_id()).param("f",m.fund_id()).param("d",v.asOf()).param("seq",m.batch_seq()).param("id",m.batch_id()).param("raw",v.canonicalMessage()).param("r",reason).update();

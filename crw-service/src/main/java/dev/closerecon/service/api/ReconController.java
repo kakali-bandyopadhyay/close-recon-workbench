@@ -1,0 +1,247 @@
+package dev.closerecon.service.api;
+
+import dev.closerecon.core.calendar.BusinessCalendar;
+import dev.closerecon.service.ingest.IngestStatusQuery;
+import dev.closerecon.service.reference.MatcherBuildInfo;
+import dev.closerecon.service.reference.ReferenceSnapshots;
+import dev.closerecon.service.runs.RunService;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/v1")
+public class ReconController {
+    private final JdbcClient jdbc;
+    private final RunService runs;
+    private final IngestStatusQuery ingest;
+    private final ReferenceSnapshots snapshots;
+    private final MatcherBuildInfo buildInfo;
+    private final BusinessCalendar calendar;
+
+    public ReconController(JdbcClient jdbc, RunService runs, IngestStatusQuery ingest,
+                           ReferenceSnapshots snapshots, MatcherBuildInfo buildInfo, BusinessCalendar calendar) {
+        this.jdbc = jdbc;
+        this.runs = runs;
+        this.ingest = ingest;
+        this.snapshots = snapshots;
+        this.buildInfo = buildInfo;
+        this.calendar = calendar;
+    }
+
+    @GetMapping("/recon-runs/{id}")
+    public Map<String, Object> run(@PathVariable String id) {
+        Map<String, Object> row = jdbc.sql("SELECT id,fund_id,recon_type,as_of_date,status,xref_snapshot_id,fx_snapshot_id,calendar_snapshot_id,expected_sources_snapshot_id,match_rules_snapshot_id,matcher_build_id,git_commit,input_digest,trigger_id FROM recon_run WHERE id=:id")
+                .param("id", id).query(this::runMap).optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Run not found"));
+        List<Map<String, Object>> summary = jdbc.sql("SELECT severity,count(*) AS result_count FROM dq_result WHERE run_id=:id GROUP BY severity ORDER BY severity")
+                .param("id", id).query((rs, n) -> Map.<String, Object>of("severity", rs.getString(1), "count", rs.getLong(2))).list();
+        row.put("dqSummary", summary);
+        return row;
+    }
+
+    @GetMapping("/dq-results")
+    public List<Map<String, Object>> dqResults(@RequestParam(required = false) String fundId,
+                                               @RequestParam(required = false) LocalDate asOfDate,
+                                               @RequestParam(required = false) String reconType,
+                                               @RequestParam(required = false) String runId) {
+        return jdbc.sql("SELECT id,run_id,fund_id,as_of_date,recon_type,origin,code,severity,item_count,sample_ids,details FROM dq_result "
+                        + "WHERE (CAST(:fund AS varchar) IS NULL OR fund_id=:fund) AND (CAST(:date AS date) IS NULL OR as_of_date=:date) "
+                        + "AND (CAST(:type AS varchar) IS NULL OR recon_type=:type) AND (CAST(:run AS varchar) IS NULL OR run_id=:run) ORDER BY code,id")
+                .param("fund", fundId).param("date", asOfDate).param("type", reconType).param("run", runId)
+                .query((rs, n) -> {
+                    Map<String, Object> result = new LinkedHashMap<>();
+                    result.put("id", rs.getObject("id", UUID.class));
+                    result.put("runId", rs.getString("run_id"));
+                    result.put("fundId", rs.getString("fund_id"));
+                    result.put("asOfDate", rs.getDate("as_of_date").toLocalDate());
+                    result.put("reconType", rs.getString("recon_type"));
+                    result.put("origin", rs.getString("origin"));
+                    result.put("code", rs.getString("code"));
+                    result.put("severity", rs.getString("severity"));
+                    result.put("count", rs.getLong("item_count"));
+                    result.put("sampleIds", rs.getObject("sample_ids"));
+                    result.put("details", rs.getObject("details"));
+                    return result;
+                }).list();
+    }
+
+    @GetMapping("/ingest-status")
+    public Map<String, Object> ingestStatus(@RequestParam String fundId, @RequestParam LocalDate asOfDate) {
+        return Map.of("sourceStates", ingest.sourceStates(fundId, asOfDate),
+                "openIssues", ingest.openBlockingIssues(fundId, asOfDate));
+    }
+
+    @PostMapping("/recon-runs")
+    @PreAuthorize("hasAnyRole('PREPARER','APPROVER')")
+    public ResponseEntity<Map<String, Object>> createRun(@RequestBody CreateRunRequest request) {
+        RunService.RunResult result = runs.createDirect(request.fundId(), request.reconType(), request.asOfDate());
+        Map<String, Object> body = run(result.id());
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .header(HttpHeaders.LOCATION, "/api/v1/recon-runs/" + result.id()).body(body);
+    }
+
+    @GetMapping("/closes")
+    public List<Map<String, Object>> closes(@RequestParam String fundId, @RequestParam LocalDate asOfDate,
+                                            @RequestParam String reconType) {
+        return jdbc.sql("SELECT c.id,c.fund_id,c.recon_type,c.as_of_date,v.version_no,v.status,v.run_id FROM close c "
+                        + "LEFT JOIN LATERAL (SELECT version_no,status,run_id FROM close_version WHERE close_id=c.id ORDER BY version_no DESC LIMIT 1) v ON true "
+                        + "WHERE c.fund_id=:fund AND c.as_of_date=:date AND c.recon_type=:type ORDER BY c.created_at")
+                .param("fund", fundId).param("date", asOfDate).param("type", reconType)
+                .query((rs, n) -> map(rs.getObject(1, UUID.class), "id", rs.getString(2), "fundId", rs.getString(3), "reconType",
+                        rs.getDate(4).toLocalDate(), "asOfDate", rs.getObject(5), "version", rs.getString(6), "status", rs.getString(7), "runId")).list();
+    }
+
+    @GetMapping("/closes/{id}")
+    public ResponseEntity<Map<String, Object>> close(@PathVariable UUID id, @RequestParam(required = false) Integer version) {
+        Map<String, Object> row = jdbc.sql("SELECT c.id,c.fund_id,c.recon_type,c.as_of_date,v.version_no,v.run_id,v.status,v.preparer,v.reviewer,v.approver,v.version "
+                        + "FROM close c JOIN LATERAL (SELECT * FROM close_version WHERE close_id=c.id "
+                        + "AND (CAST(:version AS integer) IS NULL OR version_no=:version) ORDER BY (status='LOCKED') DESC,version_no DESC LIMIT 1) v ON true WHERE c.id=:id")
+                .param("version", version).param("id", id).query((rs, n) -> map(rs.getObject(1, UUID.class), "id", rs.getString(2), "fundId",
+                        rs.getString(3), "reconType", rs.getDate(4).toLocalDate(), "asOfDate", rs.getInt(5), "versionNo",
+                        rs.getString(6), "runId", rs.getString(7), "status", rs.getString(8), "preparer", rs.getString(9),
+                        "reviewer", rs.getString(10), "approver", rs.getLong(11), "etagVersion"))
+                .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Close version not found"));
+        return ResponseEntity.ok().eTag("\"" + row.get("etagVersion") + "\"").body(row);
+    }
+
+    @GetMapping("/closes/{id}/audit")
+    public List<Map<String, Object>> audit(@PathVariable UUID id) {
+        return jdbc.sql("SELECT id,version_no,from_state,to_state,actor,role,occurred_at,comment,prev_hash,hash FROM audit_event WHERE close_id=:id ORDER BY id")
+                .param("id", id).query((rs, n) -> map(rs.getLong(1), "id", rs.getObject(2), "versionNo", rs.getString(3),
+                        "fromState", rs.getString(4), "toState", rs.getString(5), "actor", rs.getString(6), "role",
+                        rs.getObject(7), "occurredAt", rs.getString(8), "comment", rs.getString(9), "previousHash",
+                        rs.getString(10), "hash")).list();
+    }
+
+    @GetMapping("/breaks")
+    public List<Map<String, Object>> breaks(@RequestParam String fundId, @RequestParam LocalDate asOfDate,
+                                            @RequestParam String reconType, @RequestParam(required = false) String ageBucket,
+                                            @RequestParam(required = false) String status) {
+        List<Map<String, Object>> rows = jdbc.sql("SELECT b.id,b.run_id,b.break_key,b.reason_code,b.fund_id,b.recon_type,b.as_of_date,b.account_id,b.security_or_ref,"
+                        + "e.episode_no,e.first_seen,e.last_seen,e.status,e.resolved_on,c.comment FROM break b "
+                        + "LEFT JOIN break_episode e ON e.break_key=b.break_key AND e.fund_id=b.fund_id AND e.recon_type=b.recon_type "
+                        + "LEFT JOIN commentary c ON c.break_key=b.break_key AND c.as_of_date=b.as_of_date "
+                        + "WHERE b.fund_id=:fund AND b.as_of_date=:date AND b.recon_type=:type ORDER BY b.break_key,e.episode_no,c.created_at")
+                .param("fund", fundId).param("date", asOfDate).param("type", reconType)
+                .query((rs, n) -> {
+                    Long age = rs.getDate("first_seen") == null ? null : calendar.businessDaysBetween(rs.getDate("first_seen").toLocalDate(), asOfDate);
+                    Map<String, Object> row = map(rs.getObject("id", UUID.class), "id", rs.getString("run_id"), "runId",
+                            rs.getString("break_key"), "breakKey", rs.getString("reason_code"), "reasonCode",
+                            rs.getString("fund_id"), "fundId", rs.getString("recon_type"), "reconType",
+                            rs.getDate("as_of_date").toLocalDate(), "asOfDate", rs.getString("account_id"), "accountId",
+                            rs.getString("security_or_ref"), "securityOrRef", rs.getObject("episode_no"), "episodeNo",
+                            rs.getObject("first_seen"), "firstSeen", rs.getObject("last_seen"), "lastSeen",
+                            rs.getString("status"), "status", rs.getObject("resolved_on"), "resolvedOn",
+                            age, "ageBusinessDays", age == null ? null : ageBucket(age), "ageBucket",
+                            rs.getString("comment"), "commentary");
+                    return row;
+                }).list();
+        return rows.stream().filter(row -> ageBucket == null || ageBucket.equals(row.get("ageBucket")))
+                .filter(row -> status == null || status.equals(row.get("status"))).toList();
+    }
+
+    @PostMapping("/episodes/{id}/commentary")
+    @PreAuthorize("hasAnyRole('PREPARER','REVIEWER')")
+    public ResponseEntity<Map<String, Object>> commentary(@PathVariable UUID id, @RequestBody CommentaryRequest request,
+                                                           Authentication authentication) {
+        Map<String, Object> episode = jdbc.sql("SELECT break_key,fund_id,recon_type,first_seen,last_seen FROM break_episode WHERE id=:id")
+                .param("id", id).query((rs, n) -> map(rs.getString(1), "breakKey", rs.getString(2), "fundId",
+                        rs.getString(3), "reconType", rs.getDate(4).toLocalDate(), "firstSeen", rs.getDate(5).toLocalDate(), "lastSeen"))
+                .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Episode not found"));
+        if (request.asOfDate() == null || request.comment() == null || request.comment().isBlank())
+            throw new IllegalArgumentException("asOfDate and comment are required");
+        jdbc.sql("INSERT INTO commentary(id,break_key,as_of_date,actor,comment) VALUES (:id,:key,:date,:actor,:comment)")
+                .param("id", UUID.randomUUID()).param("key", episode.get("breakKey")).param("date", request.asOfDate())
+                .param("actor", authentication.getName()).param("comment", request.comment()).update();
+        Map<String, Object> body = map(episode.get("breakKey"), "breakKey", request.asOfDate(), "asOfDate",
+                authentication.getName(), "actor", request.comment(), "comment");
+        return ResponseEntity.status(HttpStatus.CREATED).body(body);
+    }
+
+    @GetMapping("/reports/break-ageing")
+    public ResponseEntity<?> breakAgeing(@RequestParam String fundId, @RequestParam LocalDate asOfDate,
+                                         @RequestParam String reconType,
+                                         jakarta.servlet.http.HttpServletRequest request) {
+        List<Map<String, Object>> rows = breaks(fundId, asOfDate, reconType, null, "OPEN");
+        return report(rows, List.of("fundId", "reconType", "asOfDate", "breakKey", "reasonCode", "ageBusinessDays",
+                "ageBucket", "episodeNo", "commentary"), request);
+    }
+
+    @GetMapping("/reports/close-status")
+    public ResponseEntity<?> closeStatus(@RequestParam String fundId, @RequestParam LocalDate asOfDate,
+                                         @RequestParam String reconType, jakarta.servlet.http.HttpServletRequest request) {
+        List<Map<String, Object>> rows = closes(fundId, asOfDate, reconType);
+        return report(rows, List.of("id", "fundId", "reconType", "asOfDate", "version", "status", "runId"), request);
+    }
+
+    @PostMapping("/reference-snapshots/reload")
+    @PreAuthorize("hasAnyRole('PREPARER','APPROVER')")
+    public Map<String, String> reloadReferences() { return snapshots.reload(); }
+
+    private ResponseEntity<?> report(List<Map<String, Object>> rows, List<String> columns,
+                                     jakarta.servlet.http.HttpServletRequest request) {
+        if (request.getHeader(HttpHeaders.ACCEPT) != null && request.getHeader(HttpHeaders.ACCEPT).contains("text/csv")) {
+            StringBuilder csv = new StringBuilder();
+            csv.append(String.join(",", columns)).append("\r\n");
+            for (Map<String, Object> row : rows) {
+                for (int i = 0; i < columns.size(); i++) {
+                    if (i > 0) csv.append(',');
+                    csv.append(csvCell(row.get(columns.get(i))));
+                }
+                csv.append("\r\n");
+            }
+            return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv")).body(csv.toString());
+        }
+        return ResponseEntity.ok(rows);
+    }
+
+    private String csvCell(Object value) {
+        String text = value == null ? "" : value.toString();
+        return "\"" + text.replace("\"", "\"\"") + "\"";
+    }
+
+    private String ageBucket(long days) {
+        if (days <= 1) return "0-1";
+        if (days <= 5) return "2-5";
+        if (days <= 10) return "6-10";
+        if (days <= 30) return "11-30";
+        return ">30";
+    }
+
+    private Map<String, Object> runMap(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
+        return map(rs.getString("id"), "id", rs.getString("fund_id"), "fundId", rs.getString("recon_type"), "reconType",
+                rs.getDate("as_of_date").toLocalDate(), "asOfDate", rs.getString("status"), "status",
+                rs.getString("xref_snapshot_id"), "xrefSnapshotId", rs.getString("fx_snapshot_id"), "fxSnapshotId",
+                rs.getString("calendar_snapshot_id"), "calendarSnapshotId", rs.getString("expected_sources_snapshot_id"),
+                "expectedSourcesSnapshotId", rs.getString("match_rules_snapshot_id"), "matchRulesSnapshotId",
+                rs.getString("matcher_build_id"), "matcherBuildId", rs.getString("git_commit"), "gitCommit",
+                rs.getString("input_digest"), "inputDigest", rs.getObject("trigger_id", UUID.class), "triggerId");
+    }
+
+    private static Map<String, Object> map(Object... pairs) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (int i = 0; i < pairs.length; i += 2) result.put((String) pairs[i + 1], pairs[i]);
+        return result;
+    }
+
+    public record CreateRunRequest(String fundId, String reconType, LocalDate asOfDate) { }
+    public record CommentaryRequest(String comment, LocalDate asOfDate) { }
+}

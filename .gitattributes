@@ -1,0 +1,5 @@
+# Keep LF everywhere so the matcher build id (raw file bytes, spec W3) is the same on Windows and CI
+* text=auto eol=lf
+*.xlsx binary
+*.png binary
+*.jar binary

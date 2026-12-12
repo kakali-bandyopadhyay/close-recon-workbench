@@ -9,3 +9,23 @@ Feed values use the schema-version-1 snake_case envelope and topic/source/record
 The `ingest_message` primary key `(source_id, message_id)` is the cross-staging-table idempotency key. Ingest transactions take a PostgreSQL advisory transaction lock over `fund_id|as_of_date` before evaluating batches, corrections, completeness, and triggers. A `COMPLETE` trigger is inserted once per digest when every required source for a reconciliation type is complete. `ORPHAN_CORRECTION`, sequence-gap, incomplete-manifest, and completeness issues clear when their defining condition is resolved; message identity, manifest mismatch, duplicate-base, and correction-conflict issues remain for review.
 
 Testcontainers are Spring `@ServiceConnection` beans in one imported test configuration so Spring shuts down listeners and producers before the containers. The test-only `org.springframework.boot:spring-boot-testcontainers` dependency enables those service connections; the producer physical close timeout is capped at two seconds. S1 adds `V2__ingest_state.sql`; the later v0.7.x Phase 1b migration also called V2 in its plan and must take the next free migration number when that work begins.
+
+## Runs and snapshots
+
+At consumption, run status uses current source state: every required source COMPLETE yields COMPLETE; otherwise a run is created as BLOCKED_INCOMPLETE only after the configured cutoff, and before cutoff the trigger is consumed without creating a run. The run ID is SHA-256 over sorted `msg:<message_id>:<payload_sha256>\n` lines for required sources, sorted `manifest:<batch_id>:<record_count>:<content_hash>\n` lines, then the `xref:`, `fx:`, `calendar:`, `expected_sources:`, `match_rules:`, and `matcher:` snapshot/build lines. Including manifests ensures a late manifest changes the ID. `input_digest` hashes only the message lines, matching the S1 trigger digest; git commit metadata is stored separately and is not hashed.
+
+Reference snapshot IDs hash the kind, a newline, and canonical JSON. CSV input rows are sorted by their keys before canonicalization. The matcher build ID hashes sorted `<relative-path>:<file-sha256>\n` lines for every file under `crw-core/src/main` and `crw-core/pom.xml`; file hashes use the source bytes as stored. Git metadata falls back to `none` if Git cannot be read and adds `-dirty` when the working tree has changes.
+
+## Data quality
+
+DQ checks are pure functions in `crw-core/dq`. A zero finding produces no result row. Persisted results identify fund, reconciliation type, date, origin (`INGEST` or `RUN`), severity, count, up to ten sample IDs, and details.
+
+| Check | Severity | Types | Rule |
+|---|---|---|---|
+| STATEMENT_ROLLFORWARD_BREAK | BLOCKING | R2a, R2b | Per source/account/currency, opening plus the day's movements must equal closing within 0.01. |
+| OPENING_NE_PRIOR_CLOSING | WARNING | R2a | Opening balance differs from the prior business day's closing balance for the same source/account/currency, when prior-day data exists. |
+| DUPLICATE_RECORD | WARNING | All | Identical business fields occur under different message IDs for the same source. |
+| STALE_PRICE | WARNING | R1 | Price equals the previous business day's price for the same source/security, when prior-day data exists. |
+| CASH_POSITION_INCONSISTENT | WARNING | R2b | Trade settlement cash for date D differs from cash movement settlement entries for D by more than 0.01, grouped by account/currency. |
+| ISIN_CHECK_DIGIT | WARNING | R1, R3 | An internal security ID fails its ISIN check digit. |
+| NON_POSITIVE_PRICE | WARNING | R1, R3 | Price is zero or negative. |

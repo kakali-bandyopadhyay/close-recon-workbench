@@ -1,5 +1,5 @@
 .env
-runs/
+/runs/
 *.db
 target/
 node_modules/
