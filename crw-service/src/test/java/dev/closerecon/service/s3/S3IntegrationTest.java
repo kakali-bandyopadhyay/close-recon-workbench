@@ -493,7 +493,7 @@ class S3IntegrationTest {
 
     private String runBuildId(Path script, Path root) throws Exception {
         Path output = root.resolve("crw-core/target/classes/build-id.properties");
-        Path java = Path.of(System.getProperty("java.home"), "bin", "java.exe");
+        Path java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").toLowerCase().contains("win") ? "java.exe" : "java");
         Process process = new ProcessBuilder(java.toString(), script.toString(), "--root", root.toString(), "--output", output.toString())
                 .redirectErrorStream(true).start();
         String result = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
