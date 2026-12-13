@@ -16,6 +16,10 @@ At consumption, run status uses current source state: every required source COMP
 
 Reference snapshot IDs hash the kind, a newline, and canonical JSON. CSV input rows are sorted by their keys before canonicalization. The matcher build ID hashes sorted `<relative-path>:<file-sha256>\n` lines for every file under `crw-core/src/main` and `crw-core/pom.xml`; file hashes use the source bytes as stored. Git metadata falls back to `none` if Git cannot be read and adds `-dirty` when the working tree has changes.
 
+## K1 matching
+
+`Matcher` owns the deterministic K1 pipeline and its focused pass functions. `passOrder()` exposes the ordered pass labels for inspection; these labels are not Strategy objects. Cross-type rule decisions use `MatchContext`, and break records retain their currency so R2a explanation checks stay scoped to fund, account, and currency.
+
 ## Data quality
 
 DQ checks are pure functions in `crw-core/dq`. A zero finding produces no result row. Persisted results identify fund, reconciliation type, date, origin (`INGEST` or `RUN`), severity, count, up to ten sample IDs, and details.
