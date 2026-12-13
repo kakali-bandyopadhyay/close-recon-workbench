@@ -119,8 +119,8 @@ class S3IntegrationTest {
         Map<String, String> second = snapshots.reload();
         assertThat(second).isEqualTo(first);
         assertThat(snapshotCounts()).isEqualTo(counts);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM security", Integer.class)).isEqualTo(10);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_xref", Integer.class)).isEqualTo(40);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security", Integer.class)).isEqualTo(1500);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM security_xref", Integer.class)).isEqualTo(6000);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fx_rate WHERE rate_date BETWEEN '2026-12-21' AND '2026-12-31'", Integer.class)).isEqualTo(33);
 
         List<ReferenceSnapshots.FxRate> rates = jdbc.query("SELECT rate_date,from_ccy,to_ccy,rate FROM fx_rate ORDER BY rate_date,from_ccy",
