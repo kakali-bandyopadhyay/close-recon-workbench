@@ -45,6 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.kafka.listener.auto-startup=false",
+        "crw.scheduling.enabled=false",
         "crw.runs.consume-delay-ms=3600000",
         "crw.ingest.cutoff-poll=PT1H"
 })
@@ -69,6 +70,7 @@ class S3IntegrationTest {
     }
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired ObjectMapper mapper;
     @Autowired IngestStateService ingest;
     @Autowired RunService runs;
@@ -81,13 +83,7 @@ class S3IntegrationTest {
     @BeforeEach
     void cleanMutableTables() {
         clock.set(Instant.parse("2026-12-21T12:00:00Z"));
-        jdbc.update("DELETE FROM dq_result");
-        jdbc.update("DELETE FROM close_version");
-        jdbc.update("DELETE FROM break_episode");
-        jdbc.update("DELETE FROM commentary");
-        jdbc.update("DELETE FROM break");
-        jdbc.update("DELETE FROM recon_run");
-        jdbc.execute("TRUNCATE run_trigger, ingest_issue, manifest_conflict, ingest_message, message_conflict, message_correction, batch_manifest, staging_position, staging_trade, staging_cash_balance, staging_cash_movement RESTART IDENTITY CASCADE");
+        dev.closerecon.service.TestDb.reset(jdbc, transactionManager);
     }
 
     @Test

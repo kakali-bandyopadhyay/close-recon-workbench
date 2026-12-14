@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.closerecon.core.hash.CanonicalJson;
 import dev.closerecon.core.hash.ContentHash;
 import dev.closerecon.service.TestcontainersConfiguration;
+import dev.closerecon.service.TestDb;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -34,7 +35,10 @@ import org.springframework.context.annotation.Primary;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
-@SpringBootTest(properties = "spring.kafka.listener.auto-startup=false")
+@SpringBootTest(properties = {
+        "spring.kafka.listener.auto-startup=false",
+        "crw.scheduling.enabled=false"
+})
 @ActiveProfiles("test")
 @Import({TestcontainersConfiguration.class, IngestIntegrationTest.ClockConfig.class})
 @Testcontainers(disabledWithoutDocker = true)
@@ -57,6 +61,7 @@ class IngestIntegrationTest {
     @Autowired IngestStateService ingest;
     @Autowired IngestStatusQuery status;
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired ObjectMapper mapper;
     @Autowired KafkaTemplate<String,String> kafka;
     @Autowired KafkaContainer kafkaContainer;
@@ -67,7 +72,7 @@ class IngestIntegrationTest {
         stopListenersAndAwait();
         awaitNoActiveDatabaseTransactions();
         clock.set(Instant.parse("2027-01-04T12:00:00Z"));
-        jdbc.execute("TRUNCATE run_trigger, ingest_issue, manifest_conflict, ingest_message, message_conflict, message_correction, batch_manifest, staging_position, staging_trade, staging_cash_balance, staging_cash_movement RESTART IDENTITY CASCADE");
+        TestDb.reset(jdbc, transactionManager);
     }
 
     @AfterEach void stopListeners() { stopListenersAndAwait(); }

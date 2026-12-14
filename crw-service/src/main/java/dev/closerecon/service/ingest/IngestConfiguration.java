@@ -11,12 +11,10 @@ import java.util.Map;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 
 @Configuration(proxyBeanMethods = false)
-@EnableScheduling
 public class IngestConfiguration {
     @Bean @ConditionalOnMissingBean Clock ingestClock(){return Clock.systemUTC();}
     /** Spring Boot 4 auto-configures Jackson 3 (tools.jackson) only; this project uses Jackson 2 (com.fasterxml), so provide its ObjectMapper here; findAndRegisterModules() picks up jackson-datatype-jsr310 (already on the classpath) for Instant. */

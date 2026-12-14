@@ -11,6 +11,7 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,8 +28,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 class ApplicationContextIntegrationTest {
  @Autowired JdbcTemplate jdbc;
+ @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
  @Autowired KafkaTemplate<String,String> kafka;
  @Autowired KafkaContainer KAFKA;
+ @BeforeEach void resetDatabase() { TestDb.reset(jdbc, transactionManager); }
  @Test void contextLoadsFlywayV1AndCreatesTopics() throws Exception {
   assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where version='1' and success=true",Integer.class)).isEqualTo(1);
   for(String table:List.of("security","security_xref","fx_rate","staging_position","batch_manifest","recon_run","close_version","audit_event","outbox")) assertThat(jdbc.queryForObject("select to_regclass(?) is not null",Boolean.class,"public."+table)).as(table).isTrue();

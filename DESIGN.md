@@ -16,6 +16,26 @@ At consumption, run status uses current source state: every required source COMP
 
 Reference snapshot IDs hash the kind, a newline, and canonical JSON. CSV input rows are sorted by their keys before canonicalization. The matcher build ID hashes sorted `<relative-path>:<file-sha256>\n` lines for every file under `crw-core/src/main` and `crw-core/pom.xml`; file hashes use the source bytes as stored. Git metadata falls back to `none` if Git cannot be read and adds `-dirty` when the working tree has changes.
 
+## Locking and concurrency
+
+Each transaction takes at most one `fund|D` advisory transaction lock. The global order for close lifecycle work is `pg_advisory_xact_lock(fund|D)` → close row `FOR UPDATE` → `close_version` rows → `post_close_exception` rows → inserts into append-only `audit_event` and `outbox`. Ingest and cutoff evaluation take the advisory lock before updating any rows for that fund and date. Run consumption first reads an unlocked trigger candidate, takes its fund/date advisory lock, then claims that trigger row `FOR UPDATE`; it processes one trigger and commits before selecting another. Thus consumers never accumulate advisory locks across dates.
+
+No transaction may take a second `fund|D` lock. A reopen that must lock both its origin date D and a later request date D+k takes those advisory locks in ascending date order, before touching close or exception rows.
+
+The initial code confirmed two deadlock paths. `RunService.consumePending()` had `@Transactional` on a loop that repeatedly took a fund/date advisory lock, while `IngestStateService.evaluateCutoffs()` had one transaction around nested fund/date loops that did the same; those opposite iteration orders can form a PostgreSQL advisory-lock cycle. Separately, `@EnableScheduling` lived on `IngestConfiguration`, so the one-hour fixed delays did not prevent the first scheduled executions at context startup. The run consumer and cutoff poll could therefore overlap the integration tests' multi-table cleanup. Scheduling is now enabled by a conditional configuration (`crw.scheduling.enabled`, default true) and disabled by the test profile. Cleanup uses one transaction, `SET LOCAL session_replication_role = replica`, and one multi-table truncate so append-only guards remain active in ordinary test operations.
+
+## Close lifecycle wiring
+
+The S7 run-to-match, episode projection, close-version persistence, and late-data exception wiring is not implemented yet. The current `RunService` creates runs and DQ rows only; it does not persist K1 matches/breaks or call the K2 domain.
+
+## Outbox
+
+V4 adds an event partition key, attempt count, and last error to the outbox schema and orders unpublished rows by `(created_at,id)`. The transactional event writers and Kafka publisher are not implemented yet; delivery guarantees and publisher lock behavior remain to be documented with that implementation.
+
+## Audit chain
+
+V4 adds a unique, NULLS-NOT-DISTINCT constraint on `(close_id,prev_hash)` so only one audit event can extend a chain tip, including its initial null tip. Canonical event hashing, event writers, and the verification endpoint are not implemented yet.
+
 ## K1 matching
 
 `Matcher` owns the deterministic K1 pipeline and its focused pass functions. `passOrder()` exposes the ordered pass labels for inspection; these labels are not Strategy objects. Cross-type rule decisions use `MatchContext`, and break records retain their currency so R2a explanation checks stay scoped to fund, account, and currency.

@@ -25,6 +25,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class RunService {
@@ -38,10 +39,12 @@ public class RunService {
     private final ObjectMapper json;
     private final MeterRegistry meters;
     private final Clock clock;
+    private final TransactionTemplate transactions;
 
     public RunService(JdbcClient jdbc, ExpectedSources expected, IngestStatusQuery ingest, ActiveSetLoader activeSets,
                       ReferenceSnapshots snapshots, MatcherBuildInfo buildInfo, BusinessCalendar calendar,
-                      ObjectMapper json, MeterRegistry meters, Clock clock) {
+                      ObjectMapper json, MeterRegistry meters, Clock clock,
+                      org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.expected = expected;
         this.ingest = ingest;
@@ -52,23 +55,34 @@ public class RunService {
         this.json = json;
         this.meters = meters;
         this.clock = clock;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     @Scheduled(fixedDelayString = "${crw.runs.consume-delay-ms:1000}")
-    @Transactional
     public int consumePending() {
         int created = 0;
         while (true) {
-            Trigger trigger = jdbc.sql("SELECT id,fund_id,recon_type,as_of_date FROM run_trigger WHERE consumed_at IS NULL ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1")
-                    .query((rs, n) -> new Trigger(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getDate(4).toLocalDate()))
-                    .optional().orElse(null);
-            if (trigger == null) return created;
-            lock(trigger.fund, trigger.date);
-            RunResult result = createRun(trigger.fund, trigger.type, trigger.date, trigger.id, false);
-            jdbc.sql("UPDATE run_trigger SET consumed_at=:now WHERE id=:id AND consumed_at IS NULL")
-                    .param("now", timestamp(clock.instant())).param("id", trigger.id).update();
-            if (result.created()) created++;
+            Boolean didCreate = transactions.execute(status -> consumeOne());
+            if (didCreate == null) return created;
+            if (didCreate) created++;
         }
+    }
+
+    private Boolean consumeOne() {
+        Trigger candidate = jdbc.sql("SELECT id,fund_id,recon_type,as_of_date FROM run_trigger WHERE consumed_at IS NULL ORDER BY created_at,id LIMIT 1")
+                .query((rs, n) -> new Trigger(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getDate(4).toLocalDate()))
+                .optional().orElse(null);
+        if (candidate == null) return null;
+        lock(candidate.fund, candidate.date);
+        Trigger trigger = jdbc.sql("SELECT id,fund_id,recon_type,as_of_date FROM run_trigger WHERE id=:id AND consumed_at IS NULL FOR UPDATE")
+                .param("id", candidate.id)
+                .query((rs, n) -> new Trigger(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getDate(4).toLocalDate()))
+                .optional().orElse(null);
+        if (trigger == null) return false;
+        RunResult result = createRun(trigger.fund, trigger.type, trigger.date, trigger.id, false);
+        jdbc.sql("UPDATE run_trigger SET consumed_at=:now WHERE id=:id AND consumed_at IS NULL")
+                .param("now", timestamp(clock.instant())).param("id", trigger.id).update();
+        return result.created();
     }
 
     @Transactional

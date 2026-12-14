@@ -23,13 +23,24 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class IngestStateService {
     private final JdbcClient jdbc; private final FeedValidator validator; private final ExpectedSources expected; private final BusinessCalendar calendar;
     private final ObjectMapper json; private final MeterRegistry meters; private final Clock clock;
-    public IngestStateService(JdbcClient jdbc,FeedValidator validator,ExpectedSources expected,BusinessCalendar calendar,ObjectMapper json,MeterRegistry meters,Clock clock){
-        this.jdbc=jdbc;this.validator=validator;this.expected=expected;this.calendar=calendar;this.json=json;this.meters=meters;this.clock=clock;
+    private final TransactionTemplate transactions;
+    public IngestStateService(JdbcClient jdbc, FeedValidator validator, ExpectedSources expected,
+                              BusinessCalendar calendar, ObjectMapper json, MeterRegistry meters, Clock clock,
+                              org.springframework.transaction.PlatformTransactionManager transactionManager) {
+        this.jdbc = jdbc;
+        this.validator = validator;
+        this.expected = expected;
+        this.calendar = calendar;
+        this.json = json;
+        this.meters = meters;
+        this.clock = clock;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -85,30 +96,50 @@ public class IngestStateService {
         evaluateSource(m.source_id(),m.fund_id(),v.asOf());evaluateTriggers(m.fund_id(),v.asOf());metricBatch(status);
     }
 
-    @Transactional
     public void evaluateCutoffs(int lookbackDays) {
         LocalDate today=LocalDate.now(clock.withZone(ZoneOffset.UTC));
         for(FundSources fund:expected.funds())for(int back=lookbackDays;back>=0;back--){
             LocalDate date=today.minusDays(back);if(!isBusinessDay(date))continue;
             Instant cutoff=date.atTime(fund.cutoff()).toInstant(ZoneOffset.UTC);if(clock.instant().isBefore(cutoff))continue;
-            lock(fund.fundId(),date);
-            for(var recon:fund.reconTypes().entrySet()){
-                Map<String,String> states=new TreeMap<>();for(String source:recon.getValue())states.put(source,evaluateSource(source,fund.fundId(),date));
-                if(states.values().stream().allMatch("COMPLETE"::equals)){evaluateTriggers(fund.fundId(),date);continue;}
-                boolean completeTrigger=jdbc.sql("SELECT EXISTS(SELECT 1 FROM run_trigger WHERE fund_id=:f AND recon_type=:t AND as_of_date=:d AND kind='COMPLETE')")
-                        .param("f",fund.fundId()).param("t",recon.getKey()).param("d",date).query(Boolean.class).single();
-                if(completeTrigger)continue;
-                for(var state:states.entrySet())if(!"COMPLETE".equals(state.getValue())){
-                    raiseIssue("COMPLETENESS",state.getKey(),fund.fundId(),date,recon.getKey(),null,
-                            "completeness|"+fund.fundId()+"|"+recon.getKey()+"|"+state.getKey()+"|"+date,List.of(),Map.of("recon_type",recon.getKey(),"source",state.getKey(),"state",state.getValue()));
-                }
-                List<Unmanifested> undeclared=jdbc.sql("SELECT DISTINCT im.source_id,im.batch_id::text FROM ingest_message im LEFT JOIN batch_manifest bm ON bm.batch_id=im.batch_id WHERE im.fund_id=:f AND im.as_of_date=:d AND bm.batch_id IS NULL")
-                        .param("f",fund.fundId()).param("d",date).query((rs,n)->new Unmanifested(rs.getString(1),rs.getString(2))).list();
-                for(Unmanifested u:undeclared)raiseIssue("MANIFEST_MISMATCH",u.source,fund.fundId(),date,null,UUID.fromString(u.batch),"batch|"+u.batch,List.of(),Map.of("reason","UNDECLARED_BATCH"));
-                List<ContentHash.MessageDigestRow> messages=jdbc.sql("SELECT message_id::text,payload_sha256 FROM ingest_message WHERE fund_id=:f AND as_of_date=:d AND source_id IN (:sources) ORDER BY message_id,source_id")
-                        .param("f",fund.fundId()).param("d",date).param("sources",recon.getValue()).query((rs,n)->new ContentHash.MessageDigestRow(rs.getString(1),rs.getString(2))).list();
-                insertTrigger(fund.fundId(),recon.getKey(),date,"CUTOFF_INCOMPLETE",ContentHash.batch(messages),states);
+            transactions.executeWithoutResult(status -> evaluateCutoff(fund,date));
+        }
+    }
+
+    private void evaluateCutoff(FundSources fund,LocalDate date) {
+        lock(fund.fundId(),date);
+        for(var recon:fund.reconTypes().entrySet()){
+            Map<String,String> states=new TreeMap<>();for(String source:recon.getValue())states.put(source,evaluateSource(source,fund.fundId(),date));
+            if(states.values().stream().allMatch("COMPLETE"::equals)){evaluateTriggers(fund.fundId(),date);continue;}
+            boolean completeTrigger=jdbc.sql("SELECT EXISTS(SELECT 1 FROM run_trigger WHERE fund_id=:f AND recon_type=:t AND as_of_date=:d AND kind='COMPLETE')")
+                    .param("f",fund.fundId()).param("t",recon.getKey()).param("d",date).query(Boolean.class).single();
+            if(completeTrigger)continue;
+            for(var state:states.entrySet())if(!"COMPLETE".equals(state.getValue())){
+                raiseIssue("COMPLETENESS",state.getKey(),fund.fundId(),date,recon.getKey(),null,
+                        "completeness|"+fund.fundId()+"|"+recon.getKey()+"|"+state.getKey()+"|"+date,List.of(),Map.of("recon_type",recon.getKey(),"source",state.getKey(),"state",state.getValue()));
             }
+            List<Unmanifested> undeclared = jdbc.sql("SELECT DISTINCT im.source_id,im.batch_id::text "
+                            + "FROM ingest_message im LEFT JOIN batch_manifest bm ON bm.batch_id=im.batch_id "
+                            + "WHERE im.fund_id=:f AND im.as_of_date=:d AND bm.batch_id IS NULL")
+                    .param("f", fund.fundId())
+                    .param("d", date)
+                    .query((rs, n) -> new Unmanifested(rs.getString(1), rs.getString(2)))
+                    .list();
+            for (Unmanifested item : undeclared) {
+                raiseIssue("MANIFEST_MISMATCH", item.source, fund.fundId(), date, null,
+                        UUID.fromString(item.batch), "batch|" + item.batch, List.of(),
+                        Map.of("reason", "UNDECLARED_BATCH"));
+            }
+            List<ContentHash.MessageDigestRow> messages = jdbc.sql(
+                            "SELECT message_id::text,payload_sha256 FROM ingest_message "
+                                    + "WHERE fund_id=:f AND as_of_date=:d AND source_id IN (:sources) "
+                                    + "ORDER BY message_id,source_id")
+                    .param("f", fund.fundId())
+                    .param("d", date)
+                    .param("sources", recon.getValue())
+                    .query((rs, n) -> new ContentHash.MessageDigestRow(rs.getString(1), rs.getString(2)))
+                    .list();
+            insertTrigger(fund.fundId(), recon.getKey(), date, "CUTOFF_INCOMPLETE",
+                    ContentHash.batch(messages), states);
         }
     }
 
