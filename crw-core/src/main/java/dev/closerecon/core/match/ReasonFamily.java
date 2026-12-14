@@ -3,7 +3,14 @@ package dev.closerecon.core.match;
 import dev.closerecon.core.model.ReasonCode;
 
 public enum ReasonFamily {
-    MISSING, DIFF, BALANCE, CCY, REFDATA, DUPLICATE, MANY_TO_ONE;
+    MISSING,
+    DIFF,
+    BALANCE,
+    CCY,
+    REFDATA,
+    DUPLICATE,
+    MANY_TO_ONE;
+
     public static ReasonFamily of(ReasonCode code) {
         return switch (code) {
             case MISSING_INTERNAL, MISSING_EXTERNAL -> MISSING;
