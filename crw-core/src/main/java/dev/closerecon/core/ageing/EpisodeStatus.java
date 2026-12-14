@@ -1,2 +1,6 @@
 package dev.closerecon.core.ageing;
-public enum EpisodeStatus { OPEN, RESOLVED }
+
+public enum EpisodeStatus {
+    OPEN,
+    RESOLVED
+}
