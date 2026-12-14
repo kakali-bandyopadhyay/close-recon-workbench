@@ -7,6 +7,7 @@ import dev.closerecon.simulator.gen.Scenario;
 import dev.closerecon.simulator.gen.SimulatorGenerator;
 import jakarta.validation.Validation;
 import java.time.LocalDate;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,7 @@ class SimulatorEnvelopeConformanceTest {
         var calendar=new BusinessCalendar(List.of(LocalDate.parse("2026-12-25"),LocalDate.parse("2027-01-01")));
         try(var factory=Validation.buildDefaultValidatorFactory()){
             FeedValidator validator=new FeedValidator(mapper,factory.getValidator(),calendar,expected);
-            Scenario scenario=new SimulatorGenerator().generate(42);
+            Scenario scenario=new SimulatorGenerator(Path.of("..", "config")).generate(42);
             for(String phase:List.of("BASE","CORRECTIONS","AFTER_CUTOFF","LATE"))for(String raw:scenario.recordsFor(phase)){
                 JsonNode message=mapper.readTree(raw);String source=message.path("source_id").asText();
                 String topic=switch(source){case "INT_POS"->"recon.internal.positions.v1";case "INT_TRD"->"recon.internal.trades.v1";case "INT_CASH"->"recon.internal.cash.v1";case "CUST_A","CUST_B"->"recon.custodian.statements.v1";default->"recon.pb.statements.v1";};

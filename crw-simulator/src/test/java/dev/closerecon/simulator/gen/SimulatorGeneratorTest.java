@@ -20,8 +20,16 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SimulatorGeneratorTest {
-    private final SimulatorGenerator generator=new SimulatorGenerator();
+    private final SimulatorGenerator generator=new SimulatorGenerator(Path.of("..","config"));
     private final ObjectMapper mapper=new ObjectMapper();
+
+    @Test void h1LoadsCalendarFromRepoRootConfig() throws Exception {
+        Path repoRootConfig=Path.of("..","config").toAbsolutePath().normalize();
+        Scenario scenario=new SimulatorGenerator(repoRootConfig).generate(42);
+        assertThat(scenario.records()).anyMatch(raw->read(raw).path("as_of_date").asText().equals("2026-12-23"));
+        assertThat(scenario.records()).anyMatch(raw->read(raw).path("as_of_date").asText().equals("2026-12-24"));
+        assertThat(scenario.records()).anyMatch(raw->read(raw).path("as_of_date").asText().equals("2026-12-28"));
+    }
 
     @Test void t1DeterministicAcrossSeedsAndWrites() throws Exception {
         Scenario a=generator.generate(42),b=generator.generate(42),other=generator.generate(7);

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.closerecon.core.hash.ContentHash;
 import dev.closerecon.core.hash.ContentHash.MessageDigestRow;
+import dev.closerecon.core.calendar.BusinessCalendar;
 import dev.closerecon.core.dq.DqChecks;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -29,6 +30,12 @@ public final class SimulatorGenerator {
     private static final List<String> SOURCES=List.of("INT_POS","INT_TRD","INT_CASH","CUST_A","CUST_B","PB_A","PB_B");
     private static final Map<String,String> TOPICS=Map.of("INT_POS","recon.internal.positions.v1","INT_TRD","recon.internal.trades.v1","INT_CASH","recon.internal.cash.v1","CUST_A","recon.custodian.statements.v1","CUST_B","recon.custodian.statements.v1","PB_A","recon.pb.statements.v1","PB_B","recon.pb.statements.v1");
     private static final ObjectMapper JSON=new ObjectMapper();
+    private final Path configDirectory;
+
+    public SimulatorGenerator() { this(Path.of("config")); }
+    public SimulatorGenerator(Path configDirectory) {
+        this.configDirectory=java.util.Objects.requireNonNull(configDirectory,"configDirectory").toAbsolutePath().normalize();
+    }
 
     public Scenario generate(long seed) {
         return generate(seed,SimConfig.defaults());
@@ -74,7 +81,7 @@ public final class SimulatorGenerator {
         addScenarios(seed,corrections,correctionManifests,late,lateManifests,plan,config);
         CatalogueInjections catalogue=null;
         if(config.injectionsEnabled()){
-            catalogue=new CatalogueInjections(seed);catalogue.generate();
+            catalogue=new CatalogueInjections(seed,loadCalendar());catalogue.generate();
             for(String raw:catalogue.records())try{JsonNode n=JSON.readTree(raw);boolean withheld=n.path("fund_id").asText().equals("CREDIT")&&n.path("as_of_date").asText().equals(DAYS.get(2).toString())&&n.path("source_id").asText().equals("PB_B");(withheld?afterCutoff:feeds).add(raw);plan.add((withheld?"AFTER_CUTOFF":"BASE")+","+(++sequence)+","+TOPICS.get(n.path("source_id").asText())+","+n.path("fund_id").asText()+"|"+n.path("as_of_date").asText()+","+n.path("message_id").asText());}catch(Exception e){throw new IllegalStateException(e);}
             refreshManifest(feeds,manifests);refreshManifest(afterCutoff,afterCutoffManifests);
         }
@@ -83,6 +90,15 @@ public final class SimulatorGenerator {
         truth=buildGroundTruth(seed,feeds,corrections,correctionManifests,catalogue);
         if(catalogue!=null)episodes=buildEpisodeRows(truth);
         return new Scenario(seed,feeds,manifests,truth,runs,episodes,plan,corrections,correctionManifests,afterCutoff,afterCutoffManifests,late,lateManifests);
+    }
+
+    private BusinessCalendar loadCalendar() {
+        Path holidays=configDirectory.resolve("holidays.yml");
+        try(var input=Files.newInputStream(holidays)) {
+            return BusinessCalendar.fromYaml(input);
+        } catch(IOException e) {
+            throw new IllegalStateException("Unable to load business calendar from "+holidays,e);
+        }
     }
 
     /** Records eligible for a reconciliation's match inputs, with R2B restricted to cash movements. */
@@ -170,7 +186,7 @@ public final class SimulatorGenerator {
     private static BigDecimal difference(String type,JsonNode i,JsonNode e){JsonNode a=i.path("payload"),b=e.path("payload");String field=type.equals("R1")?"quantity":type.equals("R2A")?(a.has("closing_balance")?"closing_balance":"signed_amount"):type.equals("R2B")?"signed_amount":a.has("settlement_cash")?"settlement_cash":"quantity";return a.path(field).decimalValue().subtract(b.path(field).decimalValue()).setScale(2,java.math.RoundingMode.HALF_UP);}
     private static boolean priceWarning(JsonNode i,JsonNode e){JsonNode a=i.path("payload"),b=e.path("payload");if(!a.has("price")||!b.has("price")||a.path("price").decimalValue().signum()==0)return false;return a.path("price").decimalValue().subtract(b.path("price").decimalValue()).abs().multiply(BigDecimal.valueOf(10000)).divide(a.path("price").decimalValue().abs(),java.math.MathContext.DECIMAL128).compareTo(BigDecimal.valueOf(5))>0;}
     private static String matchRow(String fund,LocalDate date,String stage,String type,JsonNode i,JsonNode e,String warning){return csvRow(fund,date,stage,type,"MATCH","1","","","",i.path("message_id").asText(),e.path("message_id").asText(),"",warning,"","","");}
-    private static String breakRow(String fund,LocalDate date,String stage,String type,String reason,List<JsonNode> is,List<JsonNode> es,BigDecimal diff,String label){String account=!is.isEmpty()?is.get(0).path("payload").path("account_id").asText():es.get(0).path("payload").path("account_id").asText();String ref=securityOrRef(type,is,es);String family=reason.startsWith("MISSING_")?"MISSING":reason.contains("DIFF")?"DIFF":"MISSING";String key=ContentHash.sha256(keyType(type)+"|"+fund+"|"+account+"|"+ref+"|"+family);return csvRow(fund,date,stage,type,"BREAK","2b",reason,"","",ids(is),ids(es),"","",diff==null?"":diff.setScale(2,java.math.RoundingMode.HALF_UP).toPlainString(),key,label);}
+    private static String breakRow(String fund,LocalDate date,String stage,String type,String reason,List<JsonNode> is,List<JsonNode> es,BigDecimal diff,String label){String account=!is.isEmpty()?is.get(0).path("payload").path("account_id").asText():es.get(0).path("payload").path("account_id").asText();String ref=securityOrRef(type,is,es);String family=reason.startsWith("MISSING_")?"MISSING":reason.contains("DIFF")?"DIFF":"MISSING";String key=ContentHash.sha256(keyType(type)+"|"+fund+"|"+account+"|"+ref+"|"+family);if(diff==null&&reason.startsWith("MISSING_")){JsonNode p=(reason.equals("MISSING_EXTERNAL")?is:es).get(0).path("payload");String field=switch(type){case "R1"->"quantity";case "R3"->"settlement_cash";case "R2B"->"signed_amount";case "R2A"->"closing_balance";default->throw new IllegalArgumentException(type);};diff=p.path(field).decimalValue();if(reason.equals("MISSING_INTERNAL"))diff=diff.negate();}return csvRow(fund,date,stage,type,"BREAK","2b",reason,"","",ids(is),ids(es),"","",diff==null?"":diff.setScale(2,java.math.RoundingMode.HALF_UP).toPlainString(),key,label);}
     private static String securityOrRef(String type,List<JsonNode> is,List<JsonNode> es){JsonNode n=!is.isEmpty()?is.get(0):es.get(0),p=n.path("payload");return switch(type){case "R1"->p.path("security_id").asText();case "R3"->p.path("security_id").asText()+"|"+p.path("side").asText()+"|"+p.path("trade_date").asText();case "R2B"->p.path("reference").asText();case "R2A"->p.path("currency").asText();default->"";};}
     private static String keyType(String type){return switch(type){case "R2A"->"R2a";case "R2B"->"R2b";default->type;};}
     private static String ids(List<JsonNode> nodes){return nodes.stream().map(n->n.path("message_id").asText()).sorted().collect(java.util.stream.Collectors.joining("|"));}
@@ -197,6 +213,7 @@ public final class SimulatorGenerator {
             for(int i=0;i<config.tradeAllocationsPerSide();i++){Map<String,Object> p=new TreeMap<>();p.put("account_id",tag+"-CASH-"+(i%config.cashBalancesPerSide()));p.put("security_id",isin(i+1));p.put("currency","USD");
                 p.put("trade_id","TR-"+fund+"-"+d.getDayOfMonth()+"-"+i);p.put("block_id","BL-"+i);p.put("side",i%2==0?"BUY":"SELL");
                 p.put("trade_date",d.toString());p.put("settlement_date",d.toString());p.put("quantity",bd(10+i));p.put("price",bd(20+i));p.put("settlement_cash",bd((i+1)*10));
+                if(!src.startsWith("INT_"))p.put("external_security_id",xrefPrefix(src)+String.format("%04d",i+1));
                 out.add(p);}
         }
         if(src.equals("INT_CASH")||src.equals(custodianFor(fund))){

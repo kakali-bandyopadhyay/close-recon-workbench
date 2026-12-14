@@ -37,7 +37,7 @@ public final class SimulatorApplication {
             }
         }
         if (writeReference) SimulatorGenerator.writeReference(Path.of("config", "reference"), 42);
-        Scenario scenario = new SimulatorGenerator().generate(seed);
+        Scenario scenario = new SimulatorGenerator(Path.of("config")).generate(seed);
         scenario.writeTo(out);
         if (bootstrap != null) {
             if (phase == null) throw new IllegalArgumentException("--bootstrap requires --phase");

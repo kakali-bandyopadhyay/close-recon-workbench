@@ -24,7 +24,7 @@ class SimulatorKafkaSmokeTest {
     private static final List<String> TOPICS=List.of("recon.internal.positions.v1","recon.internal.trades.v1","recon.internal.cash.v1","recon.custodian.statements.v1","recon.pb.statements.v1","recon.control.v1");
 
     @Test void t7BasePublishRoundTripsRecordsAndManifestsByTopic()throws Exception{
-        var scenario=new dev.closerecon.simulator.gen.SimulatorGenerator().generate(42);
+        var scenario=new dev.closerecon.simulator.gen.SimulatorGenerator(java.nio.file.Path.of("..","config")).generate(42);
         String date="2026-12-23",fund="EQUITY_LS";ObjectMapper mapper=new ObjectMapper();Map<String,Long> expected=new java.util.HashMap<>();
         for(String raw:scenario.records()){JsonNode m=mapper.readTree(raw);if(fund.equals(m.path("fund_id").asText())&&date.equals(m.path("as_of_date").asText()))expected.merge(topic(m.path("source_id").asText()),1L,Long::sum);}
         long manifestCount=scenario.manifests().stream().map(raw->{try{return mapper.readTree(raw);}catch(Exception e){throw new IllegalStateException(e);}}).filter(m->fund.equals(m.path("fund_id").asText())&&date.equals(m.path("as_of_date").asText())).count();
