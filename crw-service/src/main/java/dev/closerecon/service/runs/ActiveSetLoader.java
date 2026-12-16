@@ -122,8 +122,11 @@ public class ActiveSetLoader {
     private FeedRecord feed(Message m, JsonNode payload, String raw) {
         CorrectionAction action = enumValue(CorrectionAction.class, m.action);
         UUID messageId = UUID.fromString(m.messageId);
+        String securityId = m.source.startsWith("INT_") ? text(payload, "security_id")
+                : payload.hasNonNull("external_security_id") ? text(payload, "external_security_id")
+                : text(payload, "security_id");
         return new FeedRecord(new MessageIdentity(messageId, m.corrects == null ? null : UUID.fromString(m.corrects), action, m.payloadHash),
-                SourceId.valueOf(m.source), m.fund, m.date, m.recordType, text(payload, "account_id"), text(payload, "security_id"),
+                SourceId.valueOf(m.source), m.fund, m.date, m.recordType, text(payload, "account_id"), securityId,
                 text(payload, "currency"), raw, UUID.fromString(m.batchId));
     }
 

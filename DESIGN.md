@@ -26,15 +26,19 @@ The initial code confirmed two deadlock paths. `RunService.consumePending()` had
 
 ## Close lifecycle wiring
 
-The S7 run-to-match, episode projection, close-version persistence, and late-data exception wiring is not implemented yet. The current `RunService` creates runs and DQ rows only; it does not persist K1 matches/breaks or call the K2 domain.
+`RunService` creates a run, writes its DQ results, invokes K1 using the active set and the immutable reference snapshots recorded on that run, then persists matches and breaks before projecting episodes. Matching also runs for `BLOCKED_INCOMPLETE` runs so their results remain visible; `EpisodeProjector` receives the run status and excludes those runs from episode history. COMPLETE runs create the first OPEN close version or call K2 `Close.onNewRun` for an existing non-terminal close. A locked close consumes its trigger without creating another run; late feed records create a post-close exception instead. The R1–R3 exposure helper is in `crw-service` and uses the run's FX snapshot, never the mutable reference table.
+
+`CloseTransitionService` rehydrates K2 from the persisted version and supersession rows, applies K2 guards under the date advisory lock, and persists changed versions with optimistic version checks. Audit and outbox records are written in the same transaction. A reopened close keeps its prior LOCKED version unchanged; its new version is linked by a supersession row only when the reopened version locks. Exception assignment creates a versionless close row on demand. `ACCEPT_NEXT_DAY` resolves the exception and writes one append-only carried item against the assigned date; carried items stay outside K1 and episode projection because K1's D+k run does not contain D's records.
+
+Before APPROVE or LOCK, if pending inputs are clear but an unconsumed COMPLETE trigger exists for D, the service refuses with 409 RUN_NOT_EFFECTIVE. This closes the interval between batch completion and creation of the corresponding run.
 
 ## Outbox
 
-V4 adds an event partition key, attempt count, and last error to the outbox schema and orders unpublished rows by `(created_at,id)`. The transactional event writers and Kafka publisher are not implemented yet; delivery guarantees and publisher lock behavior remain to be documented with that implementation.
+Each run, close transition/supersession, exception raise/disposition, and reassignment writes an outbox row in the same database transaction as its state change. Writers set `event_key` to `fundId|reconType|asOfDate`. The scheduled publisher takes a dedicated transaction advisory lock, claims unpublished rows by `seq` with `FOR UPDATE SKIP LOCKED`, sends each row to `recon.events.v1`, waits for the broker acknowledgement, then marks it published. Rows for one event_key are written under that close's fund|D lock, so their sequence order is commit order and preserves transitions written together in one transaction. On a failure it stops the batch and increments that row's attempts and last error in a new transaction. A process can fail after Kafka accepts a record but before PostgreSQL commits `published_at`; delivery is therefore at-least-once, and consumers deduplicate by `event_id`. Kafka transactions would not make the PostgreSQL state change and Kafka publish atomic without a distributed transaction coordinator, so the transactional outbox is used instead.
 
 ## Audit chain
 
-V4 adds a unique, NULLS-NOT-DISTINCT constraint on `(close_id,prev_hash)` so only one audit event can extend a chain tip, including its initial null tip. Canonical event hashing, event writers, and the verification endpoint are not implemented yet.
+Audit events use canonical JSON containing close id, version number, from/to states, actor, role, occurred-at time, and comment. The timestamp is truncated to PostgreSQL's microsecond precision before both hashing and storage. The hash is SHA-256 of the prior hash (empty string at the first event) followed by canonical JSON. V4's unique NULLS-NOT-DISTINCT index on `(close_id,prev_hash)` prevents two writes from extending the same tip. `/api/v1/closes/{id}/audit/verify` checks both each prior-hash link and each recomputed hash and returns the event count and first broken id.
 
 ## K1 matching
 

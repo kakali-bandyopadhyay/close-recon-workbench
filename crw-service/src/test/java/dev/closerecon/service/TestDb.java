@@ -6,7 +6,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 public final class TestDb {
     private static final String RESET_SQL = "TRUNCATE audit_event, close_version_supersession, exception_assignment, "
-            + "outbox, post_close_exception, close_version, close, dq_result, break_episode, commentary, break, match, "
+            + "carried_item, outbox, post_close_exception, close_version, close, dq_result, break_episode, commentary, break, match, "
             + "recon_run, run_trigger, ingest_issue, manifest_conflict, ingest_message, message_conflict, "
             + "message_correction, batch_manifest, staging_position, staging_trade, staging_cash_balance, "
             + "staging_cash_movement RESTART IDENTITY CASCADE";
