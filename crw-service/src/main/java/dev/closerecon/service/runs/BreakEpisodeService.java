@@ -4,6 +4,7 @@ import dev.closerecon.core.ageing.Episode;
 import dev.closerecon.core.ageing.EpisodeProjector;
 import dev.closerecon.core.ageing.RunView;
 import dev.closerecon.core.model.RunStatus;
+import dev.closerecon.service.FundLock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,18 +15,23 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class BreakEpisodeService {
     private final JdbcClient jdbc;
+    private final FundLock fundLock;
 
-    public BreakEpisodeService(JdbcClient jdbc) {
+    public BreakEpisodeService(JdbcClient jdbc, FundLock fundLock) {
         this.jdbc = jdbc;
+        this.fundLock = fundLock;
     }
 
+    @Transactional
     public void recompute(String fund, String reconType) {
-        List<RunRow> rows = jdbc.sql("SELECT id,as_of_date,status,row_number() OVER (ORDER BY created_at,id) "
-                        + "FROM recon_run WHERE fund_id=:fund AND recon_type=:type ORDER BY created_at,id")
+        fundLock.acquire(fund);
+        List<RunRow> rows = jdbc.sql("SELECT id,as_of_date,status,row_number() OVER (ORDER BY run_seq) "
+                        + "FROM recon_run WHERE fund_id=:fund AND recon_type=:type ORDER BY run_seq")
                 .param("fund", fund)
                 .param("type", reconType)
                 .query((rs, row) -> new RunRow(rs.getString(1), rs.getDate(2).toLocalDate(),

@@ -14,6 +14,7 @@ import dev.closerecon.core.signoff.ExceptionStatus;
 import dev.closerecon.core.signoff.PostCloseException;
 import dev.closerecon.core.signoff.Role;
 import dev.closerecon.service.ingest.IngestConfiguration.ExpectedSources;
+import dev.closerecon.service.FundLock;
 import dev.closerecon.service.runs.CloseLifecycleService;
 import dev.closerecon.service.runs.LifecyclePersistence;
 import java.time.LocalDate;
@@ -42,11 +43,13 @@ public class PostCloseExceptionService {
     private final CloseLifecycleService closes;
     private final LifecyclePersistence persistence;
     private final CloseTransitionService transitions;
+    private final FundLock fundLock;
 
     public PostCloseExceptionService(JdbcClient jdbc, ObjectMapper json, ExpectedSources expected,
                                      BusinessCalendar calendar, CloseLifecycleService closes,
                                      LifecyclePersistence persistence,
-                                     @Lazy @Autowired CloseTransitionService transitions) {
+                                     @Lazy @Autowired CloseTransitionService transitions,
+                                     FundLock fundLock) {
         this.jdbc = jdbc;
         this.json = json;
         this.expected = expected;
@@ -54,10 +57,13 @@ public class PostCloseExceptionService {
         this.closes = closes;
         this.persistence = persistence;
         this.transitions = transitions;
+        this.fundLock = fundLock;
     }
 
+    @Transactional
     public void recordLate(String fund, String source, LocalDate date, UUID batchId, UUID messageId,
                            boolean manifestMismatch) {
+        fundLock.acquire(fund);
         var fundSources = expected.fund(fund);
         if (fundSources == null) return;
         for (var recon : fundSources.reconTypes().entrySet()) {
@@ -79,8 +85,14 @@ public class PostCloseExceptionService {
     public DispositionResult dispose(UUID exceptionId, String dispositionName, String comment,
                                      String ifMatch, Actor actor) {
         Disposition disposition = Disposition.valueOf(dispositionName);
+        String fund = jdbc.sql("SELECT c.fund_id FROM post_close_exception e "
+                        + "JOIN close c ON c.id=e.origin_close_id WHERE e.id=:id")
+                .param("id", exceptionId)
+                .query(String.class)
+                .optional()
+                .orElseThrow(() -> new java.util.NoSuchElementException("Post-close exception not found"));
+        fundLock.acquire(fund);
         ExceptionSnapshot initial = snapshot(exceptionId, false);
-        lockInDateOrder(initial.origin.asOfDate(), initial.assigned.asOfDate(), initial.origin.fundId());
         closes.load(initial.originId, true);
         closes.load(initial.assignedId, true);
         ExceptionSnapshot current = snapshot(exceptionId, true);
@@ -406,17 +418,6 @@ public class PostCloseExceptionService {
                 .param("date", key.asOfDate())
                 .query(UUID.class)
                 .single();
-    }
-
-    private void lockInDateOrder(LocalDate origin, LocalDate assigned, String fund) {
-        List<LocalDate> dates = origin.equals(assigned) ? List.of(origin) :
-                origin.isBefore(assigned) ? List.of(origin, assigned) : List.of(assigned, origin);
-        for (LocalDate date : dates) {
-            jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:scope,0))")
-                    .param("scope", fund + "|" + date)
-                    .query((rs, row) -> rs.getObject(1))
-                    .single();
-        }
     }
 
     private long parseEtag(String value) {

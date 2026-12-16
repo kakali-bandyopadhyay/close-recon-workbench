@@ -8,6 +8,7 @@ import dev.closerecon.core.hash.ContentHash;
 import dev.closerecon.service.ingest.IngestConfiguration.ExpectedSources;
 import dev.closerecon.service.ingest.IngestConfiguration.FundSources;
 import dev.closerecon.service.ingest.IngestStatusQuery;
+import dev.closerecon.service.FundLock;
 import dev.closerecon.service.reference.MatcherBuildInfo;
 import dev.closerecon.service.reference.ReferenceSnapshots;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -44,6 +45,7 @@ public class RunService {
   private final BreakEpisodeService episodes;
   private final CloseLifecycleService closes;
   private final LifecyclePersistence lifecyclePersistence;
+  private final FundLock fundLock;
 
   public RunService(
       JdbcClient jdbc,
@@ -60,7 +62,8 @@ public class RunService {
       RunMatchingService matching,
       BreakEpisodeService episodes,
       CloseLifecycleService closes,
-      LifecyclePersistence lifecyclePersistence) {
+      LifecyclePersistence lifecyclePersistence,
+      FundLock fundLock) {
     this.jdbc = jdbc;
     this.expected = expected;
     this.ingest = ingest;
@@ -76,6 +79,7 @@ public class RunService {
     this.episodes = episodes;
     this.closes = closes;
     this.lifecyclePersistence = lifecyclePersistence;
+    this.fundLock = fundLock;
   }
 
   @Scheduled(fixedDelayString = "${crw.runs.consume-delay-ms:1000}")
@@ -89,21 +93,16 @@ public class RunService {
   }
 
   private Boolean consumeOne() {
-    Trigger candidate =
+    TriggerCandidate candidate =
         jdbc.sql(
-                "SELECT id,fund_id,recon_type,as_of_date FROM run_trigger WHERE consumed_at IS NULL"
+                "SELECT id,fund_id FROM run_trigger WHERE consumed_at IS NULL"
                     + " ORDER BY created_at,id LIMIT 1")
             .query(
-                (rs, n) ->
-                    new Trigger(
-                        rs.getObject(1, UUID.class),
-                        rs.getString(2),
-                        rs.getString(3),
-                        rs.getDate(4).toLocalDate()))
+                (rs, n) -> new TriggerCandidate(rs.getObject(1, UUID.class), rs.getString(2)))
             .optional()
             .orElse(null);
     if (candidate == null) return null;
-    lock(candidate.fund, candidate.date);
+    fundLock.acquire(candidate.fund);
     Trigger trigger =
         jdbc.sql(
                 "SELECT id,fund_id,recon_type,as_of_date FROM run_trigger WHERE id=:id AND"
@@ -130,7 +129,7 @@ public class RunService {
 
   @Transactional
   public RunResult createDirect(String fund, String reconType, LocalDate date) {
-    lock(fund, date);
+    fundLock.acquire(fund);
     List<String> required = requiredSources(fund, reconType);
     Map<String, String> states = ingest.sourceStates(fund, date);
     boolean complete = required.stream().allMatch(source -> "COMPLETE".equals(states.get(source)));
@@ -157,7 +156,8 @@ public class RunService {
 
   @Transactional
   public RunResult createReopenRun(String fund, String reconType, LocalDate date) {
-    // Called from CloseTransitionService after it has acquired fund|D and locked the close rows.
+    // Called from CloseTransitionService after it has acquired the fund lock and locked the close.
+    fundLock.acquire(fund);
     List<String> required = requiredSources(fund, reconType);
     Map<String, String> states = ingest.sourceStates(fund, date);
     boolean complete = required.stream().allMatch(source -> "COMPLETE".equals(states.get(source)));
@@ -393,13 +393,6 @@ public class RunService {
     return !clock.instant().isBefore(cutoff);
   }
 
-  private void lock(String fund, LocalDate date) {
-    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:scope,0))")
-        .param("scope", fund + "|" + date)
-        .query((rs, n) -> rs.getObject(1))
-        .single();
-  }
-
   private List<String> jsonArray(String raw) {
     try {
       List<String> result = new ArrayList<>();
@@ -441,6 +434,8 @@ public class RunService {
   public record RunResult(String id, boolean created, String status) {}
 
   private record Trigger(UUID id, String fund, String type, LocalDate date) {}
+
+  private record TriggerCandidate(UUID id, String fund) {}
 
   private record Issue(String code, String severity, String messageIds, String details) {}
 }

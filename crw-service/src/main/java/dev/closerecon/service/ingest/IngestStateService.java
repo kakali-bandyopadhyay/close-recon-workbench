@@ -10,6 +10,7 @@ import dev.closerecon.service.ingest.FeedValidator.ValidatedFeed;
 import dev.closerecon.service.ingest.FeedValidator.ValidatedManifest;
 import dev.closerecon.service.ingest.IngestConfiguration.ExpectedSources;
 import dev.closerecon.service.ingest.IngestConfiguration.FundSources;
+import dev.closerecon.service.FundLock;
 import dev.closerecon.service.signoff.PostCloseExceptionService;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
@@ -34,6 +35,7 @@ public class IngestStateService {
   private final Clock clock;
   private final TransactionTemplate transactions;
   private final PostCloseExceptionService postCloseExceptions;
+  private final FundLock fundLock;
 
   public IngestStateService(
       JdbcClient jdbc,
@@ -44,7 +46,8 @@ public class IngestStateService {
       MeterRegistry meters,
       Clock clock,
       org.springframework.transaction.PlatformTransactionManager transactionManager,
-      PostCloseExceptionService postCloseExceptions) {
+      PostCloseExceptionService postCloseExceptions,
+      FundLock fundLock) {
     this.jdbc = jdbc;
     this.validator = validator;
     this.expected = expected;
@@ -54,13 +57,14 @@ public class IngestStateService {
     this.clock = clock;
     this.transactions = new TransactionTemplate(transactionManager);
     this.postCloseExceptions = postCloseExceptions;
+    this.fundLock = fundLock;
   }
 
   @Transactional
   public void acceptFeed(String topic, int partition, long offset, String raw) {
     ValidatedFeed f = validator.parse(topic, raw);
     var m = f.message();
-    lock(m.fund_id(), f.asOf());
+    fundLock.acquire(m.fund_id());
     String identity =
         identityHash(
             m.record_type(),
@@ -182,7 +186,7 @@ public class IngestStateService {
   public void acceptManifest(String raw) {
     ValidatedManifest v = validator.parseManifest(raw);
     var m = v.message();
-    lock(m.fund_id(), v.asOf());
+    fundLock.acquire(m.fund_id());
     ManifestRow byId =
         jdbc.sql(
                 "SELECT"
@@ -310,7 +314,7 @@ public class IngestStateService {
   }
 
   private void evaluateCutoff(FundSources fund, LocalDate date) {
-    lock(fund.fundId(), date);
+    fundLock.acquire(fund.fundId());
     for (var recon : fund.reconTypes().entrySet()) {
       Map<String, String> states = new TreeMap<>();
       for (String source : recon.getValue())
@@ -882,13 +886,6 @@ public class IngestStateService {
         .param("d", date)
         .param("types", types)
         .query(Boolean.class)
-        .single();
-  }
-
-  private void lock(String fund, LocalDate date) {
-    jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:scope,0))")
-        .param("scope", fund + "|" + date)
-        .query((rs, n) -> rs.getObject(1))
         .single();
   }
 

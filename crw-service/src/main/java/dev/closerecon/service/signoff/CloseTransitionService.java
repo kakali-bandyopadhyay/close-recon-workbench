@@ -14,6 +14,7 @@ import dev.closerecon.core.signoff.Refusal;
 import dev.closerecon.core.signoff.SignOffRefused;
 import dev.closerecon.core.signoff.UsdEffectStatus;
 import dev.closerecon.service.ingest.IngestStatusQuery;
+import dev.closerecon.service.FundLock;
 import dev.closerecon.service.runs.BreakEpisodeService;
 import dev.closerecon.service.runs.CloseLifecycleService;
 import dev.closerecon.service.runs.LifecyclePersistence;
@@ -38,12 +39,14 @@ public class CloseTransitionService {
     private final RunService runs;
     private final BigDecimal threshold;
     private final PostCloseExceptionService postCloseExceptions;
+    private final FundLock fundLock;
 
     public CloseTransitionService(JdbcClient jdbc, CloseLifecycleService closes, IngestStatusQuery ingest,
                                   LifecyclePersistence persistence, BreakEpisodeService episodes,
                                   RunService runs,
                                   @Value("${crw.materiality.threshold-usd:10000}") BigDecimal threshold,
-                                  @Lazy PostCloseExceptionService postCloseExceptions) {
+                                  @Lazy PostCloseExceptionService postCloseExceptions,
+                                  FundLock fundLock) {
         this.jdbc = jdbc;
         this.closes = closes;
         this.ingest = ingest;
@@ -52,13 +55,14 @@ public class CloseTransitionService {
         this.runs = runs;
         this.threshold = threshold;
         this.postCloseExceptions = postCloseExceptions;
+        this.fundLock = fundLock;
     }
 
     @Transactional
     public TransitionResult transition(UUID closeId, int versionNo, Action action, String comment,
                                        String ifMatch, Actor actor) {
+        fundLock.acquire(fundId(closeId));
         CloseScope scope = scope(closeId);
-        lock(scope.fund, scope.date);
         Close close = closes.load(closeId, true);
         var latest = close.latest();
         if (versionNo != latest.versionNo() || latest.state().terminal()) {
@@ -80,6 +84,10 @@ public class CloseTransitionService {
                     List.of(latest.runId(), "unconsumed COMPLETE trigger"));
         }
         Outcome outcome = close.handle(new Command(action, actor, comment, null), facts, threshold);
+        if (action == Action.APPROVE && !facts.openExceptionIds().isEmpty()) {
+            throw new SignOffRefused(Refusal.GUARD_FAILED,
+                    facts.openExceptionIds().stream().map(id -> "openException=" + id).toList());
+        }
         persistence.persistOutcome(closeId, outcome,
                 LifecyclePersistence.eventKey(scope.fund, scope.reconType, scope.date));
         if (outcome.close().latest().state() == CloseState.LOCKED) {
@@ -98,8 +106,8 @@ public class CloseTransitionService {
 
     @Transactional
     public TransitionResult reopen(UUID closeId, String reason, String ifMatch, Actor actor) {
+        fundLock.acquire(fundId(closeId));
         CloseScope scope = scope(closeId);
-        lock(scope.fund, scope.date);
         return reopenUnderLock(closeId, reason, ifMatch, actor, scope);
     }
 
@@ -135,7 +143,7 @@ public class CloseTransitionService {
         String status = jdbc.sql("SELECT status FROM recon_run WHERE id=:run")
                 .param("run", runId).query(String.class).single();
         String latestComplete = jdbc.sql("SELECT id FROM recon_run WHERE fund_id=:fund AND recon_type=:type "
-                        + "AND as_of_date=:date AND status='COMPLETE' ORDER BY created_at DESC,id DESC LIMIT 1")
+                        + "AND as_of_date=:date AND status='COMPLETE' ORDER BY run_seq DESC LIMIT 1")
                 .param("fund", scope.fund)
                 .param("type", scope.reconType)
                 .param("date", scope.date)
@@ -175,11 +183,12 @@ public class CloseTransitionService {
                 .optional().orElseThrow(() -> new java.util.NoSuchElementException("Close not found"));
     }
 
-    private void lock(String fund, LocalDate date) {
-        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:scope,0))")
-                .param("scope", fund + "|" + date)
-                .query((rs, row) -> rs.getObject(1))
-                .single();
+    private String fundId(UUID closeId) {
+        return jdbc.sql("SELECT fund_id FROM close WHERE id=:id")
+                .param("id", closeId)
+                .query(String.class)
+                .optional()
+                .orElseThrow(() -> new java.util.NoSuchElementException("Close not found"));
     }
 
     private boolean hasUnconsumedCompleteTrigger(CloseScope scope) {
