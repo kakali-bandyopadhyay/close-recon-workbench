@@ -1,2 +1,2 @@
-/** Package reserved for Kakali's K2 close and sign-off implementation. */
+/** Close versions and three-person sign-off. */
 package dev.closerecon.core.signoff;

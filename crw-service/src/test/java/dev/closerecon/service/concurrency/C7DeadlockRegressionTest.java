@@ -242,6 +242,8 @@ class C7DeadlockRegressionTest {
                     () -> transitions.transition(close, 1, Action.APPROVE, "approve", "\"2\"",
                             new Actor("approver-b", Role.APPROVER)));
             assertThat(outcomes.stream().filter(RaceResult::success)).hasSize(1);
+            assertThat(outcomes.stream().filter(r -> !r.success()).map(r -> r.refusal().getMessage()))
+                    .allMatch(m -> m.startsWith("ILLEGAL_TRANSITION"));
             assertThat(jdbc.queryForObject("SELECT status FROM close_version WHERE close_id=? AND version_no=1",
                     String.class, close)).isEqualTo("LOCKED");
             assertThat(auditVerifier.verify(close).get("valid")).isEqualTo(true);

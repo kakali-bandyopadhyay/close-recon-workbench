@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** Deterministic, pure K1 reconciliation pipeline. */
+/** Deterministic, pure reconciliation pipeline. */
 public final class Matcher {
     private static final MathContext MC = MathContext.DECIMAL128;
     private static final BigDecimal ZERO = BigDecimal.ZERO;
@@ -30,8 +30,8 @@ public final class Matcher {
     public MatchResult match(MatchInput input, MatchContext ctx) {
         var type = input.type();
         var tol = ctx.rules().forType(type);
-        var ints = new ArrayList<>(sorted(input.internal()));
-        var exts = new ArrayList<MatchRecord>();
+        var ints = new LinkedHashSet<>(sorted(input.internal()));
+        var exts = new LinkedHashSet<MatchRecord>();
         var matches = new ArrayList<Match>();
         var breaks = new ArrayList<Break>();
         // Normalize external identifiers and quarantine unmapped securities.
@@ -58,7 +58,7 @@ public final class Matcher {
         }
         // Identical business rows from a source keep the lowest record id.
         var seen = new HashSet<String>();
-        var uniqueExt = new ArrayList<MatchRecord>();
+        var uniqueExt = new LinkedHashSet<MatchRecord>();
         for (var r : exts) {
             String fingerprint = r.sourceId() + "|" + businessFingerprint(r);
             if (seen.add(fingerprint)) uniqueExt.add(r);
@@ -89,8 +89,8 @@ public final class Matcher {
 
     private static void p1(
             MatchInput in,
-            List<MatchRecord> ints,
-            List<MatchRecord> exts,
+            Set<MatchRecord> ints,
+            Set<MatchRecord> exts,
             List<Match> out,
             ToleranceRules tol) {
         var ig =
@@ -177,18 +177,21 @@ public final class Matcher {
 
     private static void p2(
             MatchInput in,
-            List<MatchRecord> ints,
-            List<MatchRecord> exts,
+            Set<MatchRecord> ints,
+            Set<MatchRecord> exts,
             List<Match> out,
             MatchContext ctx) {
         var tol = ctx.rules().forType(in.type());
         var pairs = new ArrayList<Pair>();
+        var extsByBucket =
+                exts.stream()
+                        .collect(
+                                Collectors.groupingBy(record -> bucket(in.type(), record)));
         for (var i : ints)
-            for (var e : exts)
-                if (bucket(in.type(), i).equals(bucket(in.type(), e))) {
-                    BigDecimal s = score(in.type(), i, e, tol, ctx.calendar());
-                    if (s != null) pairs.add(new Pair(i, e, s));
-                }
+            for (var e : extsByBucket.getOrDefault(bucket(in.type(), i), List.of())) {
+                BigDecimal s = score(in.type(), i, e, tol, ctx.calendar());
+                if (s != null) pairs.add(new Pair(i, e, s));
+            }
         pairs.sort(
                 Comparator.comparing(Pair::score)
                         .thenComparing(p -> p.i.recordId())
@@ -252,8 +255,8 @@ public final class Matcher {
 
     private static void p3(
             MatchInput input,
-            List<MatchRecord> internal,
-            List<MatchRecord> external,
+            Set<MatchRecord> internal,
+            Set<MatchRecord> external,
             List<Match> matches,
             List<Break> breaks,
             MatchContext context) {
@@ -261,12 +264,20 @@ public final class Matcher {
         for (int round = 0; round < 2; round++) {
             var targets = sorted(targetInternal ? internal : external);
             var other = targetInternal ? external : internal;
+            var otherByBucket =
+                    other.stream()
+                            .collect(
+                                    Collectors.groupingBy(
+                                            record -> bucket(input.type(), record)));
             for (var target : targets) {
                 final boolean targetIsInternal = targetInternal;
                 var targetSide = targetInternal ? internal : external;
                 if (!targetSide.contains(target)) continue;
                 var candidates =
-                        other.stream()
+                        otherByBucket
+                                .getOrDefault(bucket(input.type(), target), List.of())
+                                .stream()
+                                .filter(other::contains)
                                 .filter(
                                         candidate ->
                                                 candidate(input.type(), target, candidate, context))
@@ -433,8 +444,8 @@ public final class Matcher {
 
     private static void p2b(
             MatchInput input,
-            List<MatchRecord> internal,
-            List<MatchRecord> external,
+            Set<MatchRecord> internal,
+            Set<MatchRecord> external,
             List<Match> matches,
             List<Break> breaks,
             MatchContext context) {
@@ -442,18 +453,26 @@ public final class Matcher {
             explainR2a(input, internal, external, breaks, context);
         }
 
+        var internalByKey =
+                internal.stream()
+                        .collect(
+                                Collectors.groupingBy(
+                                        record -> diffBucket(input.type(), record)));
+        var externalByKey =
+                external.stream()
+                        .collect(
+                                Collectors.groupingBy(
+                                        record -> diffBucket(input.type(), record)));
         var keys = new TreeSet<String>();
-        internal.forEach(record -> keys.add(diffBucket(input.type(), record)));
-        external.forEach(record -> keys.add(diffBucket(input.type(), record)));
+        keys.addAll(internalByKey.keySet());
+        keys.addAll(externalByKey.keySet());
         for (String key : keys) {
             var internalBucket =
-                    internal.stream()
-                            .filter(record -> diffBucket(input.type(), record).equals(key))
+                    internalByKey.getOrDefault(key, List.of()).stream()
                             .sorted(Comparator.comparing(MatchRecord::recordId))
                             .toList();
             var externalBucket =
-                    external.stream()
-                            .filter(record -> diffBucket(input.type(), record).equals(key))
+                    externalByKey.getOrDefault(key, List.of()).stream()
                             .sorted(Comparator.comparing(MatchRecord::recordId))
                             .toList();
             int pairCount = Math.min(internalBucket.size(), externalBucket.size());
@@ -524,8 +543,8 @@ public final class Matcher {
 
     private static void explainR2a(
             MatchInput input,
-            List<MatchRecord> internal,
-            List<MatchRecord> external,
+            Set<MatchRecord> internal,
+            Set<MatchRecord> external,
             List<Break> breaks,
             MatchContext context) {
         var bucketKeys = new TreeSet<String>();
@@ -652,29 +671,31 @@ public final class Matcher {
         var byIdE = allE.stream().collect(Collectors.toMap(MatchRecord::recordId, r -> r));
         var usedI = new HashSet<String>();
         var usedE = new HashSet<String>();
+        var missIByKey =
+                missI.stream()
+                        .collect(
+                                Collectors.groupingBy(
+                                        b ->
+                                                crossKey(
+                                                        in.type(),
+                                                        byIdI.get(b.internalIds().get(0)))));
+        var missEByKey =
+                missE.stream()
+                        .collect(
+                                Collectors.groupingBy(
+                                        b ->
+                                                crossKey(
+                                                        in.type(),
+                                                        byIdE.get(b.externalIds().get(0)))));
+        var removedBreaks = new HashSet<Break>();
+        var addedBreaks = new ArrayList<Break>();
         for (var internalBreak : missI) {
             String internalId = internalBreak.internalIds().get(0);
             var internal = byIdI.get(internalId);
             if (internal == null || usedI.contains(internalId)) continue;
             String key = crossKey(in.type(), internal);
-            var sameKeyInternal =
-                    missI.stream()
-                            .filter(
-                                    b ->
-                                            key.equals(
-                                                    crossKey(
-                                                            in.type(),
-                                                            byIdI.get(b.internalIds().get(0)))))
-                            .toList();
-            var sameKeyExternal =
-                    missE.stream()
-                            .filter(
-                                    b ->
-                                            key.equals(
-                                                    crossKey(
-                                                            in.type(),
-                                                            byIdE.get(b.externalIds().get(0)))))
-                            .toList();
+            var sameKeyInternal = missIByKey.getOrDefault(key, List.of());
+            var sameKeyExternal = missEByKey.getOrDefault(key, List.of());
             if (sameKeyInternal.size() != 1 || sameKeyExternal.size() != 1) continue;
             var externalBreak = sameKeyExternal.get(0);
             String externalId = externalBreak.externalIds().get(0);
@@ -682,9 +703,9 @@ public final class Matcher {
             if (external == null
                     || usedE.contains(externalId)
                     || !crossEligible(in.type(), internal, external, ctx)) continue;
-            breaks.remove(internalBreak);
-            breaks.remove(externalBreak);
-            breaks.add(
+            removedBreaks.add(internalBreak);
+            removedBreaks.add(externalBreak);
+            addedBreaks.add(
                     makeBreak(
                             in,
                             PassLabel.P4,
@@ -697,6 +718,8 @@ public final class Matcher {
             usedI.add(internalId);
             usedE.add(externalId);
         }
+        breaks.removeAll(removedBreaks);
+        breaks.addAll(addedBreaks);
     }
 
     private static String crossKey(ReconType type, MatchRecord record) {
@@ -920,7 +943,7 @@ public final class Matcher {
                 r.closingBalance());
     }
 
-    private static List<MatchRecord> sorted(List<MatchRecord> x) {
+    private static List<MatchRecord> sorted(Collection<MatchRecord> x) {
         return x.stream()
                 .sorted(Comparator.comparing(MatchRecord::recordId))
                 .collect(Collectors.toCollection(ArrayList::new));

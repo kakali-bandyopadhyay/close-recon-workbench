@@ -60,7 +60,7 @@ class SimulatorEvaluationTest {
                 .map(s -> "seed " + seed + ": " + s)
                 .toList());
     }
-    assertThat(failures).as("K1 evaluation differences (up to 20 shown)").isEmpty();
+    assertThat(failures).as("Matcher evaluation differences (up to 20 shown)").isEmpty();
   }
 
   private void assertSimulatorFixes(Scenario scenario, MatchContext context) throws Exception {

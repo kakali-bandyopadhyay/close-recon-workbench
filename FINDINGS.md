@@ -8,7 +8,8 @@
 | BUILD, synthetic transition table | 104/104 rows | `TransitionTableTest.matchesTransitionOracle` |
 | BUILD, synthetic episode oracle | 18/18 rows across four snapshots | `EpisodeOracleTest.matchesFixtureSnapshot` |
 | BUILD, synthetic evaluation | Seeds 42, 7, and 1234, with 12,921 labelled rows per seed; recall, precision, and reason-code accuracy 1.000000; 0 field mismatches | `SimulatorEvaluationTest.t6EvaluatesSeedsAgainstIndependentGroundTruth` |
-| BUILD, synthetic full verification | core 153, simulator 8, service 56; 217 total, 0 failed, 0 errors, 0 skipped; 17:12 | Final `mvnw -B verify` report |
+| BUILD, synthetic full verification | core 153, simulator 8, service 56; 217 total, 0 failed, 0 errors, 0 skipped | Final `mvnw -B verify` report |
+| BUILD, synthetic matcher scaling, 20,000 generated records per run | Positions, movements and trades: from 29–47 s to under 1 s each after indexing every pass by bucket; results identical | One-off before/after check on a single workstation: one timed run per type, and one result hash over 1,600 seeded random inputs. Not a benchmark suite and not part of the build |
 
 The BUILD, synthetic 100% results are expected by construction, because the simulator injects the break types the matcher defines. This checks implementation against generated truth, not real-world accuracy.
 
@@ -46,11 +47,12 @@ The BUILD, synthetic 100% results are expected by construction, because the simu
 - A lock per fund and date allowed a late record for one date to affect another date's close. The service now takes one advisory lock per fund. BUILD, synthetic, the cross-date concurrency tests `c8ApproveAndLateFeedSerializeAcrossDatesInBothOrders`, `c9ConcurrentLateRecordsForLockedDatesShareAuditChainSafely`, and `c10ConcurrentEpisodeRebuildsForTwoDatesConverge` fail when that fund lock is switched off.
 - Open exceptions were checked at PREPARE but could remain open through APPROVE. The approval guard rechecks assigned open exceptions. Proof: `h1ApproveExceptionGuardRunsAfterTransitionRoleAndStateChecks`.
 - Transaction start time did not reliably order runs that completed out of order. `run_seq` is assigned under the fund lock and drives latest-run and episode selection. Proof: `c11LatestCompleteRunUsesCommitSequenceAfterOlderTransactionFinishesLast`.
+- The matcher passes rescanned full lists, so time grew about fourfold when records doubled. Each pass now looks records up by bucket. Proof: identical result hash before and after, plus the day-one oracle and simulator evaluation.
 - Outbox rows could be selected in an order different from state changes. The publisher claims rows by sequence under one publisher lock. Proof: `f1ApproveAndLockEventsPreserveTheirWriteOrderTwentyTimes` and `c6TwoPublisherInstancesPreservePerKeyOrderAndPublishEveryEventOnce`.
 
 ## Limits
 
-The implementation does not cover real custodian formats such as SWIFT or ISO 20022, corporate actions, FX conversion of breaks, schema registry, OAuth 2.0, NAV, or load testing. USD is used for materiality only. Greedy matching is not globally optimal, and its tolerance pass compares every remaining internal record with every remaining external record, so cost grows with their product. Data is synthetic only. Kafka is a single broker in Compose and Testcontainers. The service processes one fund serially, while separate funds may proceed concurrently. The reports and API do not provide an operator UI.
+The implementation does not cover real custodian formats such as SWIFT or ISO 20022, corporate actions, FX conversion of breaks, schema registry, OAuth 2.0, NAV, or load testing. USD is used for materiality only. Greedy matching is not globally optimal. Matching cost is quadratic within a bucket, so a single very large bucket would be slow. Data is synthetic only. Kafka is a single broker in Compose and Testcontainers. The service processes one fund serially, while separate funds may proceed concurrently. The reports and API do not provide an operator UI.
 
 ## Deferred
 

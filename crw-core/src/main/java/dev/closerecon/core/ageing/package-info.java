@@ -1,2 +1,2 @@
-/** Package reserved for Kakali's K1 ageing implementation. */
+/** Break episodes and business-day ageing. */
 package dev.closerecon.core.ageing;

@@ -16,7 +16,7 @@ import java.util.TreeMap;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
-/** C2 quality checks. This class has no persistence or framework dependencies. */
+/** Data quality checks. This class has no persistence or framework dependencies. */
 public final class DqChecks {
     private static final BigDecimal CENT = new BigDecimal("0.01");
     private DqChecks() { }

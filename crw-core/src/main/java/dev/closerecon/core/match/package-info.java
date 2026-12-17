@@ -1,2 +1,2 @@
-/** Package reserved for Kakali's K1 matching implementation. */
+/** Matching passes, tolerance rules and break keys. */
 package dev.closerecon.core.match;

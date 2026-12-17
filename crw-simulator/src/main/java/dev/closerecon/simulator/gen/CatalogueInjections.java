@@ -21,7 +21,7 @@ import dev.closerecon.core.hash.ContentHash.MessageDigestRow;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 
-/** Concrete records and table-derived expected rows for the S5a matching catalogue. */
+/** Concrete records and table-derived expected rows for the matching catalogue. */
 final class CatalogueInjections {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final String EXPECTED_HEADER =
