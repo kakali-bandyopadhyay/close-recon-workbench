@@ -1,18 +1,25 @@
-flowchart LR
+flowchart TB
   SIM[crw-simulator] --> FEEDS[[5 feed topics]]
-  SIM --> CTL[[recon.control.v1 batch manifests]]
-  subgraph crw-service
-    C[consumers - S1] --> STG[(immutable staging)]
-    C -. invalid .-> DLT[[feed DLT topics]]
-    CTL2[manifest consumer - S1] --> MAN[(batch_manifest)]
-    STG & MAN --> CMP{completeness per fund date recon type}
-    CMP --> RUN[recon run]
-    RUN --> DQ[DQ - S3] --> M[K1 matcher and episodes]
-    M --> RES[(run match break episode)]
-    RES --> SO[K2 close versions and sign-off]
-    SO --> AUD[(audit_event)]
-    SO --> OB[(outbox)] --> PUB[publisher - S7] --> EV[[recon.events.v1]]
-    RES --> RPT[reports]
+  SIM --> CTL[[recon.control.v1<br/>batch manifests]]
+  subgraph SVC[crw-service]
+    C[Feed consumers<br/>idempotent, manual ack] --> STG[(Immutable staging)]
+    C -. invalid .-> DLT[[Dead-letter topics]]
+    MC[Manifest consumer] --> MAN[(Batch manifests)]
+    STG --> CMP{Complete per fund,<br/>date and recon type?}
+    MAN --> CMP
+    CMP -- complete or cutoff --> RUN[Recon run<br/>content-hashed id]
+    RUN --> DQ[DQ checks] --> M[Matcher and<br/>break episodes]
+    M --> RES[(Runs, matches,<br/>breaks, episodes)]
+    RES --> SO[Close versions<br/>and sign-off]
+    STG -- late data after lock --> EX[Post-close<br/>exception]
+    EX -- reopen or carry forward --> SO
+    SO --> AUD[(Audit hash chain)]
+    SO --> OB[(Outbox)]
+    RUN --> OB
+    EX --> OB
+    OB --> PUB[Ordered publisher] --> EV[[recon.events.v1]]
+    RES --> API[REST API and<br/>JSON/CSV reports]
+    SO --> API
   end
   FEEDS --> C
-  CTL --> CTL2
+  CTL --> MC

@@ -6,8 +6,17 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class CutoffScheduler {
-    private final IngestStateService ingest; private final int lookbackDays;
-    public CutoffScheduler(IngestStateService ingest,@Value("${crw.ingest.cutoff-lookback-days:5}") int lookbackDays){this.ingest=ingest;this.lookbackDays=lookbackDays;}
-    @Scheduled(fixedDelayString="${crw.ingest.cutoff-poll:PT30S}")
-    public void poll(){ingest.evaluateCutoffs(lookbackDays);}
+  private final IngestStateService ingest;
+  private final int lookbackDays;
+
+  public CutoffScheduler(
+      IngestStateService ingest, @Value("${crw.ingest.cutoff-lookback-days:5}") int lookbackDays) {
+    this.ingest = ingest;
+    this.lookbackDays = lookbackDays;
+  }
+
+  @Scheduled(fixedDelayString = "${crw.ingest.cutoff-poll:PT30S}")
+  public void poll() {
+    ingest.evaluateCutoffs(lookbackDays);
+  }
 }

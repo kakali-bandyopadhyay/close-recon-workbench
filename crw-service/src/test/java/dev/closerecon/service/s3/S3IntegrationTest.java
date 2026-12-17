@@ -516,6 +516,80 @@ class S3IntegrationTest {
   }
 
   @Test
+  void transitionHttpContractRejectsMissingStaleWrongRoleAndSystemAction() throws Exception {
+    LocalDate date = D;
+    String runId = "b".repeat(64);
+    Map<String, String> refs = snapshots.current();
+    jdbc.update(
+        "INSERT INTO"
+            + " recon_run(id,fund_id,recon_type,as_of_date,status,xref_snapshot_id,fx_snapshot_id,"
+            + "calendar_snapshot_id,expected_sources_snapshot_id,match_rules_snapshot_id,"
+            + "matcher_build_id,input_digest,git_commit)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        runId,
+        "CREDIT",
+        "R1",
+        date,
+        "COMPLETE",
+        refs.get("SECURITY_XREF"),
+        refs.get("FX"),
+        refs.get("CALENDAR"),
+        refs.get("EXPECTED_SOURCES"),
+        refs.get("MATCH_RULES"),
+        buildInfo.matcherBuildId(),
+        "c".repeat(64),
+        buildInfo.gitCommit());
+    UUID closeId = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO close(id,fund_id,recon_type,as_of_date) VALUES (?,?,?,?)",
+        closeId,
+        "CREDIT",
+        "R1",
+        date);
+    jdbc.update(
+        "INSERT INTO close_version(id,close_id,version_no,run_id,status) VALUES (?,?,?,?,?)",
+        UUID.randomUUID(),
+        closeId,
+        1,
+        runId,
+        "OPEN");
+
+    var beforeClose = httpGet("/api/v1/closes/" + closeId, null, "preparer1", "test-preparer");
+    assertThat(beforeClose.statusCode()).isEqualTo(200);
+    String originalEtag = beforeClose.headers().firstValue("ETag").orElseThrow();
+    String transitionPath = "/api/v1/closes/" + closeId + "/transitions";
+    String prepare = "{\"versionNo\":1,\"action\":\"PREPARE\",\"comment\":\"HTTP contract\"}";
+    long auditBefore = jdbc.queryForObject("SELECT count(*) FROM audit_event", Long.class);
+    long outboxBefore = jdbc.queryForObject("SELECT count(*) FROM outbox", Long.class);
+
+    var missing = httpPost(transitionPath, prepare, "preparer1", "test-preparer", null);
+    assertThat(missing.statusCode()).isEqualTo(400);
+    var stale = httpPost(transitionPath, prepare, "preparer1", "test-preparer", "\"1\"");
+    assertThat(stale.statusCode()).isEqualTo(412);
+    var wrongRole = httpPost(transitionPath, prepare, "reviewer1", "test-reviewer", originalEtag);
+    assertThat(wrongRole.statusCode()).isEqualTo(403);
+    assertThat(mapper.readTree(wrongRole.body()).path("refusal").asText())
+        .isEqualTo("ROLE_NOT_PERMITTED");
+    var systemAction =
+        httpPost(
+            transitionPath,
+            "{\"versionNo\":1,\"action\":\"LOCK\",\"comment\":\"HTTP contract\"}",
+            "approver1",
+            "test-approver",
+            originalEtag);
+    assertThat(systemAction.statusCode()).isEqualTo(403);
+
+    var afterClose = httpGet("/api/v1/closes/" + closeId, null, "preparer1", "test-preparer");
+    assertThat(afterClose.statusCode()).isEqualTo(200);
+    assertThat(mapper.readTree(afterClose.body()).path("status").asText()).isEqualTo("OPEN");
+    assertThat(afterClose.headers().firstValue("ETag").orElseThrow()).isEqualTo(originalEtag);
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_event", Long.class))
+        .isEqualTo(auditBefore);
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox", Long.class))
+        .isEqualTo(outboxBefore);
+  }
+
+  @Test
   void breakAgeingCloseEtagCsvAndOpenApiReadPathsWork() throws Exception {
     LocalDate date = LocalDate.parse("2026-12-28");
     clock.set(Instant.parse("2026-12-28T12:00:00Z"));
@@ -716,6 +790,18 @@ class S3IntegrationTest {
             .header("Content-Type", "application/json")
             .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body));
     if (username != null) builder.header("Authorization", basicAuth(username, password));
+    return java.net.http.HttpClient.newHttpClient()
+        .send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+  }
+
+  private java.net.http.HttpResponse<String> httpPost(
+      String path, String body, String username, String password, String ifMatch) throws Exception {
+    var builder =
+        java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + path))
+            .header("Content-Type", "application/json")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body));
+    if (username != null) builder.header("Authorization", basicAuth(username, password));
+    if (ifMatch != null) builder.header("If-Match", ifMatch);
     return java.net.http.HttpClient.newHttpClient()
         .send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
   }

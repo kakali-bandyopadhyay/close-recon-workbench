@@ -5,9 +5,6 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5442/close_recon}
     username: ${DB_USER:close_recon}
     password: ${DB_PASSWORD:close_recon_local}
-  jpa:
-    hibernate:
-      ddl-auto: validate
   flyway:
     enabled: true
   kafka:

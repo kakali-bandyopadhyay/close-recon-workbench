@@ -49,4 +49,8 @@ services:
       context: .
       dockerfile: crw-simulator/Dockerfile
     profiles: [simulator]
+    command: ["--bootstrap", "kafka:9092", "--phase", "BASE"]
+    depends_on:
+      kafka: {condition: service_started}
+      service: {condition: service_started}
 volumes: {}

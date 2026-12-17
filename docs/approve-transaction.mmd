@@ -1,0 +1,17 @@
+sequenceDiagram
+  actor A as Approver
+  participant API as Sign-off service
+  participant DB as PostgreSQL
+  participant PUB as Outbox publisher
+  participant K as recon.events.v1
+  A->>API: POST transitions APPROVE (versionNo, If-Match)
+  API->>DB: Take fund advisory lock
+  API->>DB: Lock close row
+  API->>API: Version check (409), ETag check (412)
+  API->>API: Role, user, state and guard checks (403, 409, 422)
+  API->>DB: Version APPROVED then LOCKED, audit rows, outbox rows
+  DB-->>API: Commit releases the lock
+  API-->>A: 200 with new ETag
+  PUB->>DB: Claim unpublished rows in seq order
+  PUB->>K: Send and wait for acknowledgement
+  PUB->>DB: Mark published
