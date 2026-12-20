@@ -52,7 +52,7 @@ The BUILD, synthetic 100% results are expected by construction, because the simu
 
 ## Limits
 
-The implementation does not cover real custodian formats such as SWIFT or ISO 20022, corporate actions, FX conversion of breaks, schema registry, OAuth 2.0, NAV, or load testing. USD is used for materiality only. Greedy matching is not globally optimal. Matching cost is quadratic within a bucket, so a single very large bucket would be slow. Data is synthetic only. Kafka is a single broker in Compose and Testcontainers. The service processes one fund serially, while separate funds may proceed concurrently. The reports and API do not provide an operator UI.
+The implementation does not cover real custodian formats such as SWIFT or ISO 20022, corporate actions, FX conversion of breaks, schema registry, OAuth 2.0, NAV, or load testing. USD is used for materiality only. Greedy matching is not globally optimal. Matching cost is quadratic within a bucket, so a single very large bucket would be slow. Data is synthetic only. Kafka is a single broker in Compose and Testcontainers. Compose keeps PostgreSQL data only for the life of its container, and the service creates its schema at startup, so restart the service if the database container is recreated. The service processes one fund serially, while separate funds may proceed concurrently. The reports and API do not provide an operator UI.
 
 ## Deferred
 
