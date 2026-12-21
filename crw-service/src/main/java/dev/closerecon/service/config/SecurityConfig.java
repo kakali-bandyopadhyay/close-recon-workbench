@@ -19,7 +19,8 @@ public class SecurityConfig {
     return http.csrf(c -> c.disable())
         .authorizeHttpRequests(
             a ->
-                a.requestMatchers("/actuator/health", "/v3/api-docs/**", "/swagger-ui/**")
+                a.requestMatchers(
+                        "/actuator/health", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")
                     .permitAll()
                     .anyRequest()
                     .authenticated())
