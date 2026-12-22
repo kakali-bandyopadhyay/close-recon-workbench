@@ -9,7 +9,8 @@ public final class TestDb {
             + "carried_item, outbox, post_close_exception, close_version, close, dq_result, break_episode, commentary, break, match, "
             + "recon_run, run_trigger, ingest_issue, manifest_conflict, ingest_message, message_conflict, "
             + "message_correction, batch_manifest, staging_position, staging_trade, staging_cash_balance, "
-            + "staging_cash_movement RESTART IDENTITY CASCADE";
+            + "staging_cash_movement, staging_ibor_lot, staging_abor_lot, staging_ibor_valuation, "
+            + "staging_abor_position, valuation_bridge RESTART IDENTITY CASCADE";
 
     private TestDb() {
     }

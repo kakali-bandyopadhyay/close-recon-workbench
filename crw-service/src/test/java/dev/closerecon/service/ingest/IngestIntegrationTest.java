@@ -9,6 +9,7 @@ import dev.closerecon.core.hash.CanonicalJson;
 import dev.closerecon.core.hash.ContentHash;
 import dev.closerecon.service.TestDb;
 import dev.closerecon.service.TestcontainersConfiguration;
+import dev.closerecon.service.runs.ActiveSetLoader;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -90,6 +91,7 @@ class IngestIntegrationTest {
 
   private static final LocalDate D = LocalDate.parse("2027-01-04");
   @Autowired IngestStateService ingest;
+  @Autowired ActiveSetLoader activeSetLoader;
   @Autowired IngestStatusQuery status;
   @Autowired JdbcTemplate jdbc;
   @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
@@ -251,7 +253,7 @@ class IngestIntegrationTest {
                 null,
                 tradePayload())
             .json
-            .replace("\"schema_version\":1", "\"schema_version\":2");
+            .replace("\"payload\":{", "\"payload\":{\"trade_time\":\"2027-01-04T12:00:00Z\",");
     String wrongSource =
         feed(
                 UUID.randomUUID(),
@@ -270,13 +272,27 @@ class IngestIntegrationTest {
           List.of(
               "recon.internal.positions.v1.DLT",
               "recon.internal.trades.v1.DLT",
-              "recon.custodian.statements.v1.DLT"));
+              "recon.custodian.statements.v1.DLT",
+              "recon.internal.ibor.v1.DLT",
+              "recon.abor.v1.DLT"));
       c.poll(java.time.Duration.ofMillis(500));
       c.seekToEnd(c.assignment());
       c.poll(java.time.Duration.ofMillis(100));
       kafka.send("recon.internal.positions.v1", "bad-json", malformed).join();
       kafka.send("recon.internal.trades.v1", "bad-schema", badVersion).join();
       kafka.send("recon.custodian.statements.v1", "bad-source", wrongSource).join();
+      ObjectNode badIbor = mapper.createObjectNode();
+      badIbor.put("account_id", "A"); badIbor.put("security_id", "S1"); badIbor.put("currency", "USD");
+      badIbor.put("lot_id", "L1"); badIbor.put("open_trade_date", "2026-12-23");
+      badIbor.put("open_seq", 1); badIbor.put("open_qty", 1); badIbor.put("unit_cost", 1);
+      badIbor.put("remaining_qty", 1); badIbor.put("relieved_qty_today", 0); badIbor.put("status", "UNKNOWN");
+      Fixture badIborFeed = feed("INT_IBOR", "IBOR_LOT", "CREDIT", D, UUID.randomUUID(), null, null, badIbor);
+      kafka.send(badIborFeed.topic, badIborFeed.messageId(), badIborFeed.json).join();
+      ObjectNode badAbor = mapper.createObjectNode();
+      badAbor.put("account_id", "A"); badAbor.put("security_id", "AB-S1"); badAbor.put("currency", "USD");
+      badAbor.put("quantity", 1); badAbor.put("book_cost", 1); badAbor.put("day_count", "ACT/400");
+      Fixture badAborFeed = feed("ABOR", "ABOR_POSITION", "CREDIT", D, UUID.randomUUID(), null, null, badAbor);
+      kafka.send(badAborFeed.topic, badAborFeed.messageId(), badAborFeed.json).join();
       Fixture valid =
           feed(
               "INT_POS",
@@ -288,11 +304,13 @@ class IngestIntegrationTest {
               null,
               positionPayload("AFTER", 3));
       kafka.send(valid.topic, valid.messageId(), valid.json).join();
-      List<String> dlts = pollDlt(c, 3, java.time.Duration.ofSeconds(30));
-      assertThat(dlts).hasSize(3);
+      List<String> dlts = pollDlt(c, 5, java.time.Duration.ofSeconds(30));
+      assertThat(dlts).hasSize(5);
       assertThat(dlts).anyMatch(x -> x.contains("not-json"));
-      assertThat(dlts).anyMatch(x -> x.contains("schema_version\":2"));
+      assertThat(dlts).anyMatch(x -> x.contains("trade_time"));
       assertThat(dlts).anyMatch(x -> x.contains("PB_A"));
+      assertThat(dlts).anyMatch(x -> x.contains("UNKNOWN"));
+      assertThat(dlts).anyMatch(x -> x.contains("ACT/400"));
       List<String> additionalDlts = pollDlt(c, 1, java.time.Duration.ofSeconds(5));
       assertThat(additionalDlts).isEmpty();
       awaitSql(
@@ -300,6 +318,102 @@ class IngestIntegrationTest {
           1,
           java.time.Duration.ofSeconds(30));
     }
+  }
+
+  @Test
+  void iborAndAborRecordsAreAcceptedAndStaged() {
+    ObjectNode lot = mapper.createObjectNode();
+    lot.put("account_id", "A"); lot.put("security_id", "S1"); lot.put("currency", "USD");
+    lot.put("lot_id", "L1"); lot.put("open_trade_date", "2026-12-23"); lot.put("open_seq", 1);
+    lot.put("open_qty", 10); lot.put("unit_cost", -1); lot.put("remaining_qty", 10);
+    lot.put("relieved_qty_today", 0); lot.put("status", "OPEN");
+    Fixture iborLot = feed("INT_IBOR", "IBOR_LOT", "CREDIT", D, UUID.randomUUID(), null, null, lot);
+    ingest.acceptFeed(iborLot.topic, 0, 201, iborLot.json);
+    ObjectNode valuation = mapper.createObjectNode();
+    valuation.put("account_id", "A"); valuation.put("security_id", "S1"); valuation.put("currency", "USD");
+    valuation.put("price", 0); valuation.put("price_source", "TEST"); valuation.put("fx_to_usd", 1);
+    Fixture iborVal = feed("INT_IBOR", "IBOR_VALUATION", "CREDIT", D, UUID.randomUUID(), null, null, valuation);
+    ingest.acceptFeed(iborVal.topic, 0, 202, iborVal.json);
+    ObjectNode aborPosition = mapper.createObjectNode();
+    aborPosition.put("account_id", "A"); aborPosition.put("security_id", "AB-S1");
+    aborPosition.put("currency", "USD"); aborPosition.put("quantity", 10); aborPosition.put("book_cost", 20);
+    Fixture aborPos = feed("ABOR", "ABOR_POSITION", "CREDIT", D, UUID.randomUUID(), null, null, aborPosition);
+    ingest.acceptFeed(aborPos.topic, 0, 203, aborPos.json);
+    ObjectNode aborLot = lot.deepCopy(); aborLot.put("security_id", "AB-S1");
+    Fixture aborLotFeed = feed("ABOR", "ABOR_LOT", "CREDIT", D, UUID.randomUUID(), null, null, aborLot);
+    ingest.acceptFeed(aborLotFeed.topic, 0, 204, aborLotFeed.json);
+    assertThat(jdbc.queryForObject("select count(*) from staging_ibor_lot", Integer.class)).isEqualTo(1);
+    assertThat(jdbc.queryForObject("select count(*) from staging_ibor_valuation", Integer.class)).isEqualTo(1);
+    assertThat(jdbc.queryForObject("select count(*) from staging_abor_position", Integer.class)).isEqualTo(1);
+    assertThat(jdbc.queryForObject("select count(*) from staging_abor_lot", Integer.class)).isEqualTo(1);
+  }
+
+  @Test
+  void newBookSourcesTrackDuplicatesConflictsAndReplaceCorrections() {
+    List<String[]> sources = List.of(
+        new String[] {"INT_IBOR", "IBOR_VALUATION", "staging_ibor_valuation"},
+        new String[] {"ABOR", "ABOR_POSITION", "staging_abor_position"});
+    for (String[] source : sources) {
+      String sourceId = source[0], recordType = source[1], table = source[2];
+      UUID id = UUID.randomUUID(), batch = UUID.randomUUID();
+      ObjectNode initial = mapper.createObjectNode();
+      initial.put("account_id", "A");
+      initial.put("security_id", "S1");
+      initial.put("currency", "USD");
+      if (recordType.equals("IBOR_VALUATION")) initial.put("price", 10);
+      else { initial.put("quantity", 10); initial.put("book_cost", 100); }
+      Fixture original = feed(id, sourceId, recordType, "CREDIT", D, batch, null, null, initial);
+      ingest.acceptFeed(original.topic, 0, 301, original.json);
+      ingest.acceptFeed(original.topic, 0, 302, original.json);
+      ObjectNode changed = initial.deepCopy();
+      changed.put(recordType.equals("IBOR_VALUATION") ? "price" : "book_cost", 11);
+      Fixture conflict = feed(id, sourceId, recordType, "CREDIT", D, batch, null, null, changed);
+      ingest.acceptFeed(conflict.topic, 0, 303, conflict.json);
+      assertThat(jdbc.queryForObject("select count(*) from " + table, Integer.class)).isEqualTo(1);
+      Fixture replacement = feed(UUID.randomUUID(), sourceId, recordType, "CREDIT", D,
+          UUID.randomUUID(), "REPLACE", id, changed);
+      ingest.acceptFeed(replacement.topic, 0, 304, replacement.json);
+      assertThat(jdbc.queryForObject("select count(*) from " + table, Integer.class)).isEqualTo(2);
+      assertThat(jdbc.queryForObject("select count(*) from message_conflict where source_id=?", Integer.class, sourceId))
+          .isEqualTo(1);
+      assertThat(jdbc.queryForObject("select count(*) from message_correction where source_id=?", Integer.class, sourceId))
+          .isEqualTo(1);
+    }
+  }
+
+  @Test
+  void intTradeSchemaV2AcceptsOptionalTradeTimeAndLotReference() {
+    Fixture base = feed("INT_TRD", "TRADE_ALLOCATION", "CREDIT", D, UUID.randomUUID(), null, null,
+        tradePayload());
+    String v2 = base.json
+        .replace("\"schema_version\":1", "\"schema_version\":2")
+        .replace("\"payload\":{", "\"payload\":{\"trade_time\":\"2027-01-04T15:00:00Z\",\"lot_ref\":\"LOT-1\",");
+    ingest.acceptFeed(base.topic, 0, 350, v2);
+    java.sql.Timestamp tradeTime = jdbc.queryForObject(
+        "select trade_time from staging_trade where message_id=?", java.sql.Timestamp.class, base.id);
+    assertThat(tradeTime.toInstant()).isEqualTo(Instant.parse("2027-01-04T15:00:00Z"));
+    assertThat(jdbc.queryForObject(
+        "select lot_ref from staging_trade where message_id=?", String.class, base.id)).isEqualTo("LOT-1");
+  }
+
+  @Test
+  void activeSetReadsOnlyRequestedFundDateAndSourcesAcrossStagingTables() {
+    List<String> funds = List.of("CREDIT", "EQUITY_LS", "CREDIT");
+    List<LocalDate> dates = List.of(D, D, D.plusDays(1));
+    for (int i = 0; i < funds.size(); i++) {
+      String fund = funds.get(i);
+      LocalDate date = dates.get(i);
+      ObjectNode payload = mapper.createObjectNode();
+      payload.put("account_id", "A"); payload.put("security_id", "S1"); payload.put("currency", "USD");
+      payload.put("lot_id", "L-" + fund + "-" + date); payload.put("open_trade_date", D.toString());
+      payload.put("open_seq", 1); payload.put("open_qty", 1); payload.put("unit_cost", 1);
+      payload.put("remaining_qty", 1); payload.put("relieved_qty_today", 0); payload.put("status", "OPEN");
+      Fixture lot = feed("INT_IBOR", "IBOR_LOT", fund, date, UUID.randomUUID(), null, null, payload);
+      ingest.acceptFeed(lot.topic, 0, 401 + i, lot.json);
+    }
+    var active = activeSetLoader.load("CREDIT", D, List.of("INT_IBOR"));
+    assertThat(active.iborLots()).hasSize(1);
+    assertThat(active.iborLots().get(0).lotId()).isEqualTo("L-CREDIT-" + D);
   }
 
   @Test
@@ -873,6 +987,8 @@ class IngestIntegrationTest {
           case "INT_POS" -> "recon.internal.positions.v1";
           case "INT_TRD" -> "recon.internal.trades.v1";
           case "INT_CASH" -> "recon.internal.cash.v1";
+          case "INT_IBOR" -> "recon.internal.ibor.v1";
+          case "ABOR" -> "recon.abor.v1";
           case "CUST_A", "CUST_B" -> "recon.custodian.statements.v1";
           default -> "recon.pb.statements.v1";
         };

@@ -355,7 +355,7 @@ public class ReconController {
                 "SELECT"
                     + " b.id,b.run_id,b.break_key,b.reason_code,b.fund_id,b.recon_type,b.as_of_date,"
                     + "b.account_id,b.security_or_ref,e.episode_no,e.first_seen,e.last_seen,e.status,"
-                    + "e.resolved_on,c.comment"
+                    + "e.resolved_on,c.comment,b.details"
                     + " FROM break b LEFT JOIN break_episode e ON e.break_key=b.break_key AND"
                     + " e.fund_id=b.fund_id AND e.recon_type=b.recon_type LEFT JOIN commentary c ON"
                     + " c.break_key=b.break_key AND c.as_of_date=b.as_of_date WHERE b.fund_id=:fund"
@@ -406,7 +406,9 @@ public class ReconController {
                           age == null ? null : ageBucket(age),
                           "ageBucket",
                           rs.getString("comment"),
-                          "commentary");
+                          "commentary",
+                          details(rs.getString("details"), rs.getString("recon_type"), rs.getString("reason_code")),
+                          "details");
                   return row;
                 })
             .list();
@@ -414,6 +416,17 @@ public class ReconController {
         .filter(row -> ageBucket == null || ageBucket.equals(row.get("ageBucket")))
         .filter(row -> status == null || status.equals(row.get("status")))
         .toList();
+  }
+
+  private Map<String, Object> details(String raw, String reconType, String reasonCode) {
+    try {
+      Map<String, Object> value = new com.fasterxml.jackson.databind.ObjectMapper()
+          .readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<>() { });
+      value.putIfAbsent("kind", reconType + "." + reasonCode);
+      return value;
+    } catch (Exception e) {
+      return Map.of("kind", reconType + "." + reasonCode);
+    }
   }
 
   private List<Map<String, Object>> carriedItems(

@@ -150,8 +150,9 @@ public class RunMatchingService {
         BigDecimal materiality = effect.status() == UsdEffectStatus.COMPUTED
                 ? effect.usdEffect().abs() : null;
         Map<String, Object> details = new HashMap<>();
+        details.put("kind", reconType + "." + breakRow.reason().name());
         details.put("pass", breakRow.pass().name());
-        details.put("explained", breakRow.explained());
+        if (breakRow.explained() != null) details.put("explained", breakRow.explained());
         jdbc.sql("INSERT INTO break(id,run_id,break_key,reason_code,fund_id,account_id,security_or_ref,details,"
                         + "recon_type,as_of_date,secondary_reasons,internal_ids,external_ids,signed_diff,materiality_usd,"
                         + "usd_effect,usd_effect_status,as_of_ccy) VALUES (:id,:run,:key,:reason,:fund,:account,:ref,"

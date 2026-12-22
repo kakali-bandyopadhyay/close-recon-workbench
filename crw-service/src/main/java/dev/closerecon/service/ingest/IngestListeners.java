@@ -34,6 +34,12 @@ public class IngestListeners {
     feed(r, a);
   }
 
+  @KafkaListener(topics = "recon.internal.ibor.v1", groupId = "crw-ingest-ibor", concurrency = "3")
+  public void internalIbor(ConsumerRecord<String, String> r, Acknowledgment a) { feed(r, a); }
+
+  @KafkaListener(topics = "recon.abor.v1", groupId = "crw-ingest-abor", concurrency = "3")
+  public void abor(ConsumerRecord<String, String> r, Acknowledgment a) { feed(r, a); }
+
   @KafkaListener(
       topics = "recon.custodian.statements.v1",
       groupId = "crw-ingest-custodian",

@@ -632,8 +632,8 @@ class S3IntegrationTest {
     String breakKey = "e".repeat(64);
     jdbc.update(
         "INSERT INTO"
-            + " break(id,run_id,break_key,reason_code,fund_id,recon_type,as_of_date,account_id,security_or_ref)"
-            + " VALUES (?,?,?,?,?,?,?,?,?)",
+            + " break(id,run_id,break_key,reason_code,fund_id,recon_type,as_of_date,account_id,security_or_ref,details)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,CAST(? AS jsonb))",
         breakId,
         runId,
         breakKey,
@@ -642,7 +642,8 @@ class S3IntegrationTest {
         "R1",
         date,
         "ACC1",
-        VALID_ISIN);
+        VALID_ISIN,
+        "{\"kind\":\"R1.MISSING_EXTERNAL\"}");
     UUID episodeId = UUID.randomUUID();
     jdbc.update(
         "INSERT INTO"
@@ -667,6 +668,8 @@ class S3IntegrationTest {
     JsonNode breaksBody = mapper.readTree(breaks.body());
     JsonNode breakJson = breaksBody.path("breaks").get(0);
     assertThat(breaksBody.path("carriedItems").isArray()).isTrue();
+    assertThat(breakJson.path("details").path("kind").asText()).isEqualTo("R1.MISSING_EXTERNAL");
+    dev.closerecon.service.BreakDetailsSchemaAssertions.assertValid(breakJson.path("details"));
     assertThat(breakJson.path("ageBusinessDays").asInt()).isEqualTo(1);
     assertThat(breakJson.path("ageBucket").asText()).isEqualTo("0-1");
     var close = httpGet("/api/v1/closes/" + closeId, null, "preparer1", "test-preparer");

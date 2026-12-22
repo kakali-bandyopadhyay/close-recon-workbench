@@ -493,12 +493,14 @@ public class IngestStateService {
       case "TRADE_ALLOCATION", "TRADE_CONFIRM" -> {
         table = "staging_trade";
         fields =
-            "account_id,security_id,currency,trade_id,block_id,side,trade_date,settlement_date,quantity,price,settlement_cash";
+            "account_id,security_id,currency,trade_id,block_id,side,trade_date,settlement_date,quantity,price,settlement_cash,trade_time,lot_ref";
         for (String k :
             List.of("account_id", "security_id", "currency", "trade_id", "block_id", "side"))
           vals.add(text(p, k));
         for (String k : List.of("trade_date", "settlement_date")) vals.add(date(p, k));
         for (String k : List.of("quantity", "price", "settlement_cash")) vals.add(number(p, k));
+        vals.add(instant(p, "trade_time"));
+        vals.add(text(p, "lot_ref"));
       }
       case "CASH_BALANCE" -> {
         table = "staging_cash_balance";
@@ -518,6 +520,31 @@ public class IngestStateService {
         vals.add(number(p, "signed_amount"));
         vals.add(text(p, "movement_type"));
         vals.add(text(p, "reference"));
+      }
+      case "IBOR_LOT", "ABOR_LOT" -> {
+        table = m.record_type().equals("IBOR_LOT") ? "staging_ibor_lot" : "staging_abor_lot";
+        fields = "account_id,security_id,currency,lot_id,open_trade_date,open_trade_time,open_seq,open_qty,unit_cost,remaining_qty,relieved_qty_today,lot_status";
+        for (String k : List.of("account_id", "security_id", "currency", "lot_id")) vals.add(text(p, k));
+        vals.add(date(p, "open_trade_date"));
+        vals.add(instant(p, "open_trade_time"));
+        vals.add(p.hasNonNull("open_seq") ? p.get("open_seq").longValue() : null);
+        for (String k : List.of("open_qty", "unit_cost", "remaining_qty", "relieved_qty_today")) vals.add(number(p, k));
+        vals.add(text(p, "status"));
+      }
+      case "IBOR_VALUATION" -> {
+        table = "staging_ibor_valuation";
+        fields = "account_id,security_id,currency,price,price_source,price_time,fx_to_usd,accrued_interest,day_count";
+        for (String k : List.of("account_id", "security_id", "currency")) vals.add(text(p, k));
+        vals.add(number(p, "price")); vals.add(text(p, "price_source")); vals.add(instant(p, "price_time"));
+        vals.add(number(p, "fx_to_usd")); vals.add(number(p, "accrued_interest")); vals.add(text(p, "day_count"));
+      }
+      case "ABOR_POSITION" -> {
+        table = "staging_abor_position";
+        fields = "account_id,security_id,currency,quantity,book_cost,price,price_source,price_time,fx_to_usd,accrued_interest,day_count";
+        for (String k : List.of("account_id", "security_id", "currency")) vals.add(text(p, k));
+        vals.add(number(p, "quantity")); vals.add(number(p, "book_cost")); vals.add(number(p, "price"));
+        vals.add(text(p, "price_source")); vals.add(instant(p, "price_time")); vals.add(number(p, "fx_to_usd"));
+        vals.add(number(p, "accrued_interest")); vals.add(text(p, "day_count"));
       }
       default -> throw new InvalidMessageException("unsupported record type");
     }
@@ -558,6 +585,10 @@ public class IngestStateService {
 
   private static Object date(JsonNode p, String k) {
     return p.hasNonNull(k) ? LocalDate.parse(p.get(k).asText()) : null;
+  }
+
+  private static Object instant(JsonNode p, String k) {
+    return p.hasNonNull(k) ? java.sql.Timestamp.from(java.time.Instant.parse(p.get(k).asText())) : null;
   }
 
   private String evaluateBatch(String source, String fund, LocalDate date, UUID batch) {

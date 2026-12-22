@@ -40,7 +40,7 @@ public class FeedValidator {
       var violations = validator.validate(feed);
       if (!violations.isEmpty())
         throw invalid(violations.iterator().next().getPropertyPath() + " is required");
-      if (feed.schema_version() != 1) throw invalid("schema_version must be 1");
+      if (feed.schema_version() < 1 || feed.schema_version() > 2) throw invalid("unsupported schema_version");
       SourceId source;
       try {
         source = SourceId.valueOf(feed.source_id());
@@ -62,6 +62,14 @@ public class FeedValidator {
         payload = CanonicalJson.parse("{}");
       }
       if (!payload.isObject()) throw invalid("payload must be an object");
+      if (source != SourceId.INT_TRD && feed.schema_version() != 1)
+        throw invalid("schema_version must be 1 for this source");
+      if (source == SourceId.INT_TRD && feed.schema_version() == 2
+          && !Set.of("TRADE_ALLOCATION", "TRADE_CONFIRM").contains(feed.record_type()))
+        throw invalid("schema_version 2 is only valid for trades");
+      if (source == SourceId.INT_TRD && feed.schema_version() == 1
+          && (payload.has("trade_time") || payload.has("lot_ref")))
+        throw invalid("schema version 1 cannot carry trade_time or lot_ref");
       validatePayload(feed.record_type(), payload, "CANCEL".equals(action));
       return new ValidatedFeed(
           feed,
@@ -85,7 +93,8 @@ public class FeedValidator {
       var v = validator.validate(m);
       if (!v.isEmpty()) throw invalid(v.iterator().next().getPropertyPath() + " is required");
       SourceId.valueOf(m.source_id());
-      if (m.schema_version() != 1) throw invalid("schema_version must be 1");
+      if (m.schema_version() != 1 && !(m.schema_version() == 2 && "INT_TRD".equals(m.source_id())))
+        throw invalid("unsupported manifest schema_version");
       LocalDate date = LocalDate.parse(m.as_of_date());
       if (!calendar.isBusinessDay(date)) throw invalid("as_of_date must be a business day");
       if (expected.fund(m.fund_id()) == null) throw invalid("fund_id is not configured");
@@ -111,6 +120,8 @@ public class FeedValidator {
       case "recon.internal.trades.v1" -> s == SourceId.INT_TRD && r.equals("TRADE_ALLOCATION");
       case "recon.internal.cash.v1" ->
           s == SourceId.INT_CASH && Set.of("CASH_BALANCE", "CASH_MOVEMENT").contains(r);
+      case "recon.internal.ibor.v1" -> s == SourceId.INT_IBOR && Set.of("IBOR_LOT", "IBOR_VALUATION").contains(r);
+      case "recon.abor.v1" -> s == SourceId.ABOR && Set.of("ABOR_POSITION", "ABOR_LOT").contains(r);
       case "recon.custodian.statements.v1" ->
           Set.of(SourceId.CUST_A, SourceId.CUST_B).contains(s)
               && Set.of("HOLDING", "CASH_BALANCE", "CASH_MOVEMENT").contains(r);
@@ -151,6 +162,10 @@ public class FeedValidator {
                   "signed_amount",
                   "movement_type",
                   "reference");
+          case "IBOR_LOT", "ABOR_LOT" -> List.of("account_id", "security_id", "currency", "lot_id",
+              "open_trade_date", "open_seq", "open_qty", "unit_cost", "remaining_qty", "relieved_qty_today", "status");
+          case "IBOR_VALUATION" -> List.of("account_id", "security_id", "currency");
+          case "ABOR_POSITION" -> List.of("account_id", "security_id", "currency", "quantity", "book_cost");
           default -> throw invalid("unknown record_type");
         };
     for (String f : required)
@@ -172,13 +187,14 @@ public class FeedValidator {
       }
     for (String f :
         List.of(
-            "quantity",
-            "price",
-            "opening_balance",
-            "closing_balance",
-            "settlement_cash",
-            "signed_amount"))
-      if (p.has(f) && !p.get(f).isNumber()) throw invalid("payload." + f + " must be numeric");
+            "quantity", "price", "opening_balance", "closing_balance", "settlement_cash", "signed_amount",
+            "book_cost", "open_qty", "unit_cost", "remaining_qty", "relieved_qty_today", "fx_to_usd", "accrued_interest"))
+      if (p.hasNonNull(f) && !p.get(f).isNumber()) throw invalid("payload." + f + " must be numeric");
+    for (String f : List.of("account_id", "security_id", "currency", "trade_id", "block_id", "side", "lot_id",
+        "status", "price_source", "day_count", "movement_id", "movement_type", "reference", "lot_ref",
+        "trade_time", "open_trade_date", "open_trade_time", "price_time", "trade_date", "settlement_date", "value_date"))
+      if (p.has(f) && !p.get(f).isNull() && !p.get(f).isTextual())
+        throw invalid("payload." + f + " must be text");
     for (String f : List.of("trade_date", "settlement_date", "value_date"))
       if (p.has(f))
         try {
@@ -186,6 +202,25 @@ public class FeedValidator {
         } catch (Exception e) {
           throw invalid("payload." + f + " must be ISO date");
         }
+    for (String f : List.of("open_seq"))
+      if (p.has(f) && (!p.get(f).isIntegralNumber() || !p.get(f).canConvertToLong()))
+        throw invalid("payload." + f + " must be an integer");
+    for (String f : List.of("open_trade_date"))
+      if (p.hasNonNull(f))
+        try { LocalDate.parse(p.get(f).asText()); }
+        catch (Exception e) { throw invalid("payload." + f + " must be ISO date"); }
+    for (String f : List.of("open_trade_time", "price_time"))
+      if (p.hasNonNull(f))
+        try { java.time.Instant.parse(p.get(f).asText()); }
+        catch (Exception e) { throw invalid("payload." + f + " must be ISO instant"); }
+    if (Set.of("IBOR_LOT", "ABOR_LOT").contains(type) && p.hasNonNull("status")
+        && !Set.of("OPEN", "CLOSED_TODAY").contains(p.get("status").asText()))
+      throw invalid("payload.status is unknown");
+    if (p.hasNonNull("day_count") && !Set.of("30/360", "ACT/360", "ACT/365F").contains(p.get("day_count").asText()))
+      throw invalid("payload.day_count is unsupported");
+    for (String f : List.of("open_qty", "unit_cost", "remaining_qty", "relieved_qty_today", "book_cost",
+        "fx_to_usd", "accrued_interest"))
+      if (p.has(f) && !p.get(f).isNull() && !p.get(f).isNumber()) throw invalid("payload." + f + " must be numeric");
   }
 
   private static InvalidMessageException invalid(String m) {

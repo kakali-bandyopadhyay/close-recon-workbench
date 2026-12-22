@@ -12,6 +12,10 @@ import dev.closerecon.core.model.MovementType;
 import dev.closerecon.core.model.PositionRecord;
 import dev.closerecon.core.model.SourceId;
 import dev.closerecon.core.model.TradeRecord;
+import dev.closerecon.core.model.LotRecord;
+import dev.closerecon.core.model.LotStatus;
+import dev.closerecon.core.model.IborValuationRecord;
+import dev.closerecon.core.model.AborPositionRecord;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -38,10 +42,16 @@ public class ActiveSetLoader {
     public ActiveSet load(String fund, LocalDate date, List<String> sources) {
         Map<String, String> payloads = new HashMap<>();
         jdbc.sql("SELECT source_id,message_id::text,raw_payload::text FROM ("
-                        + "SELECT source_id,message_id,raw_payload FROM staging_position UNION ALL "
-                        + "SELECT source_id,message_id,raw_payload FROM staging_trade UNION ALL "
-                        + "SELECT source_id,message_id,raw_payload FROM staging_cash_balance UNION ALL "
-                        + "SELECT source_id,message_id,raw_payload FROM staging_cash_movement) s")
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_position UNION ALL "
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_trade UNION ALL "
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_cash_balance UNION ALL "
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_cash_movement UNION ALL "
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_ibor_lot UNION ALL "
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_abor_lot UNION ALL "
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_ibor_valuation UNION ALL "
+                        + "SELECT source_id,message_id,raw_payload,fund_id,as_of_date FROM staging_abor_position) s "
+                        + "WHERE fund_id=:fund AND as_of_date=:date AND source_id IN (:sources)")
+                .param("fund", fund).param("date", date).param("sources", sources)
                 .query((rs, n) -> {
                     payloads.put(rs.getString(1) + "|" + rs.getString(2), rs.getString(3));
                     return 1;
@@ -80,6 +90,10 @@ public class ActiveSetLoader {
         List<TradeRecord> trades = new ArrayList<>();
         List<CashBalanceRecord> balances = new ArrayList<>();
         List<CashMovementRecord> movements = new ArrayList<>();
+        List<LotRecord> iborLots = new ArrayList<>();
+        List<LotRecord> aborLots = new ArrayList<>();
+        List<IborValuationRecord> iborValuations = new ArrayList<>();
+        List<AborPositionRecord> aborPositions = new ArrayList<>();
         List<DqRecord> dq = new ArrayList<>();
         for (Message message : messages) {
             if (excluded.contains(message.messageId) || superseded.contains(message.messageId) || "CANCEL".equals(message.action)) continue;
@@ -92,14 +106,24 @@ public class ActiveSetLoader {
                 case "POSITION", "HOLDING" -> positions.add(new PositionRecord(feed, decimal(payload, "quantity"), decimal(payload, "price")));
                 case "TRADE_ALLOCATION", "TRADE_CONFIRM" -> trades.add(new TradeRecord(feed, text(payload, "trade_id"), text(payload, "block_id"),
                         text(payload, "side"), date(payload, "trade_date"), date(payload, "settlement_date"),
-                        decimal(payload, "quantity"), decimal(payload, "price"), decimal(payload, "settlement_cash")));
+                        decimal(payload, "quantity"), decimal(payload, "price"), decimal(payload, "settlement_cash"),
+                        instant(payload, "trade_time"), text(payload, "lot_ref")));
                 case "CASH_BALANCE" -> balances.add(new CashBalanceRecord(feed, decimal(payload, "opening_balance"), decimal(payload, "closing_balance")));
                 case "CASH_MOVEMENT" -> movements.add(new CashMovementRecord(feed, text(payload, "movement_id"), date(payload, "value_date"),
                         decimal(payload, "signed_amount"), enumValue(MovementType.class, text(payload, "movement_type")), text(payload, "reference")));
+                case "IBOR_LOT" -> iborLots.add(lot(feed, payload));
+                case "ABOR_LOT" -> aborLots.add(lot(feed, payload));
+                case "IBOR_VALUATION" -> iborValuations.add(new IborValuationRecord(feed, decimal(payload, "price"),
+                        text(payload, "price_source"), instant(payload, "price_time"), decimal(payload, "fx_to_usd"),
+                        decimal(payload, "accrued_interest"), text(payload, "day_count")));
+                case "ABOR_POSITION" -> aborPositions.add(new AborPositionRecord(feed, decimal(payload, "quantity"),
+                        decimal(payload, "book_cost"), decimal(payload, "price"), text(payload, "price_source"),
+                        instant(payload, "price_time"), decimal(payload, "fx_to_usd"), decimal(payload, "accrued_interest"),
+                        text(payload, "day_count")));
                 default -> { }
             }
         }
-        return new ActiveSet(positions, trades, balances, movements, dq,
+        return new ActiveSet(positions, trades, balances, movements, iborLots, aborLots, iborValuations, aborPositions, dq,
                 new TreeSet<>(excluded).stream().map(UUID::fromString).toList(), issues);
     }
 
@@ -143,6 +167,12 @@ public class ActiveSetLoader {
     private static String text(JsonNode p, String field) { return p.hasNonNull(field) ? p.get(field).asText() : null; }
     private static BigDecimal decimal(JsonNode p, String field) { return p.hasNonNull(field) ? p.get(field).decimalValue() : null; }
     private static LocalDate date(JsonNode p, String field) { return p.hasNonNull(field) ? LocalDate.parse(p.get(field).asText()) : null; }
+    private static java.time.Instant instant(JsonNode p, String field) { return p.hasNonNull(field) ? java.time.Instant.parse(p.get(field).asText()) : null; }
+    private static LotRecord lot(FeedRecord feed, JsonNode p) {
+        return new LotRecord(feed, text(p, "lot_id"), date(p, "open_trade_date"), instant(p, "open_trade_time"),
+                p.path("open_seq").asLong(), decimal(p, "open_qty"), decimal(p, "unit_cost"),
+                decimal(p, "remaining_qty"), decimal(p, "relieved_qty_today"), enumValue(LotStatus.class, text(p, "status")));
+    }
     private static <E extends Enum<E>> E enumValue(Class<E> type, String value) { return value == null ? null : Enum.valueOf(type, value); }
     private record Message(String source, String messageId, String recordType, String fund, LocalDate date, String batchId,
                            String action, String corrects, String payloadHash, boolean late) { }

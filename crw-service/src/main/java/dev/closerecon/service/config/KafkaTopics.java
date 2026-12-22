@@ -27,6 +27,12 @@ public class KafkaTopics {
   }
 
   @Bean
+  NewTopic internalIborTopic() { return topic("recon.internal.ibor.v1"); }
+
+  @Bean
+  NewTopic aborTopic() { return topic("recon.abor.v1"); }
+
+  @Bean
   NewTopic custodianStatementsTopic() {
     return topic("recon.custodian.statements.v1");
   }
@@ -60,6 +66,12 @@ public class KafkaTopics {
   NewTopic internalCashDlt() {
     return topic("recon.internal.cash.v1.DLT");
   }
+
+  @Bean
+  NewTopic internalIborDlt() { return topic("recon.internal.ibor.v1.DLT"); }
+
+  @Bean
+  NewTopic aborDlt() { return topic("recon.abor.v1.DLT"); }
 
   @Bean
   NewTopic custodianStatementsDlt() {

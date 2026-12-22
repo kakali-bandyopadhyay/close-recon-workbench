@@ -552,7 +552,7 @@ class C7DeadlockRegressionTest {
         String key = "c".repeat(64);
         for (String run : List.of(firstRun, secondRun)) {
             jdbc.update("INSERT INTO break(id,run_id,break_key,reason_code,fund_id,account_id,details,recon_type,as_of_date) "
-                            + "VALUES (?,?,?,'TEST','EQUITY_LS','C10','{}'::jsonb,'R1',?)",
+                        + "VALUES (?,?,?,'TEST','EQUITY_LS','C10','{\"kind\":\"R1.TEST\"}'::jsonb,'R1',?)",
                     UUID.randomUUID(), run, key, run.equals(firstRun) ? first : second);
         }
         CountDownLatch firstRecomputed = new CountDownLatch(1);
