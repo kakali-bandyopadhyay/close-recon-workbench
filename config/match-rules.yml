@@ -27,3 +27,22 @@ reconTypes:
     amountRelative: 0.0001 # fraction of |internal amount| (unitless)
     dateBusinessDays: 1 # business days
     currencyTolerance: 0 # currency-code mismatches allowed
+  R4:
+    quantityAbsolute: 0.001
+    priceBasisPoints: 5
+    amountAbsolute: 0
+    amountRelative: 0
+    dateBusinessDays: 0
+    currencyTolerance: 0
+  R5:
+    quantityAbsolute: 0.001
+    priceBasisPoints: 1
+    amountAbsolute: 0
+    amountRelative: 0
+    dateBusinessDays: 0
+    currencyTolerance: 0
+bookRules:
+  fxBasisPoints: 1
+  accrualAbsolute: 1.00
+  bookCostAbsolute: 1.00
+  bookCostRelative: 0.0001

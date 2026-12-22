@@ -28,6 +28,7 @@ public final class UsdEffect {
                                        List<String> externalIds, Map<String, MatchRecord> records,
                                        MatchRecord internal, MatchRecord external) {
         return switch (type) {
+            case R4, R5 -> throw new IllegalStateException("No USD rule yet for " + type);
             case R1 -> r1(reason, internal, external);
             case R2A -> r2a(reason, internal, external);
             case R2B -> r2b(reason, internalIds, externalIds, records, internal, external);

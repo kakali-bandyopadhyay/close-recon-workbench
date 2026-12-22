@@ -14,8 +14,11 @@ import java.util.Map;
 public final class MatchRules {
     private final Map<ReconType, ToleranceRules> rules;
 
-    private MatchRules(Map<ReconType, ToleranceRules> rules) {
+    private final BookTolerances books;
+
+    private MatchRules(Map<ReconType, ToleranceRules> rules, BookTolerances books) {
         this.rules = Map.copyOf(rules);
+        this.books = books;
     }
 
     public static MatchRules fromYaml(InputStream yaml) throws IOException {
@@ -33,7 +36,12 @@ public final class MatchRules {
                             r.amountRelative,
                             r.dateBusinessDays));
         }
-        return new MatchRules(result);
+        if (root.bookRules == null) throw new IllegalArgumentException("Missing bookRules");
+        return new MatchRules(result, root.bookRules);
+    }
+
+    public BookTolerances books() {
+        return books;
     }
 
     public ToleranceRules forType(ReconType type) {
@@ -42,6 +50,7 @@ public final class MatchRules {
 
     private static final class RuleFile {
         public Map<String, Rule> reconTypes;
+        public BookTolerances bookRules;
     }
 
     private static final class Rule {

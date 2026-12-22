@@ -25,6 +25,20 @@ public record MatchRecord(
         String blockId,
         BigDecimal openingBalance,
         BigDecimal closingBalance) {
+    public static MatchRecord of(LotRecord lot, Side side) {
+        var f = lot.sourceRecord();
+        return new MatchRecord(
+                (side == Side.INT ? "I:" : "A:") + lot.lotId(), side, f.source().name(),
+                f.fundId(), f.accountId(), f.securityId(), f.currency(), null,
+                lot.openTradeDate(), null, null, lot.remainingQty(), lot.unitCost(),
+                null, null, lot.lotId(), null, null, null);
+    }
+
+    public static MatchRecord of(AborPositionRecord position) {
+        return of(new PositionRecord(position.sourceRecord(), position.quantity(), position.price()),
+                Side.EXT);
+    }
+
     public static MatchRecord of(PositionRecord p, Side side) {
         var f = p.sourceRecord();
         return base(

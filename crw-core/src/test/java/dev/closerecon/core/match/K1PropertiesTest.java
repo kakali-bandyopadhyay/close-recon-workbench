@@ -232,6 +232,7 @@ class K1PropertiesTest {
                     case R1 -> side == Side.INT ? "INT_POS" : "PB_A";
                     case R3 -> side == Side.INT ? "INT_TRD" : "PB_A";
                     case R2A, R2B -> side == Side.INT ? "INT_CASH" : "CUST_A";
+                    case R4, R5 -> throw new IllegalArgumentException("Separate book fixtures");
                 };
         String account = "A" + random.nextInt(2);
         String ccy = List.of("USD", "EUR", "GBP").get(random.nextInt(3));

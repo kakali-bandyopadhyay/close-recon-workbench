@@ -78,7 +78,7 @@ public final class Matcher {
 
         p1(input, ints, exts, matches, tol);
         p2(input, ints, exts, matches, ctx);
-        if (type == ReconType.R2B || type == ReconType.R3)
+        if (type == ReconType.R2B || type == ReconType.R3 || type == ReconType.R5)
             p3(input, ints, exts, matches, breaks, ctx);
         var normalizedInternal = List.copyOf(ints);
         var normalizedExternal = List.copyOf(exts);
@@ -141,6 +141,8 @@ public final class Matcher {
     private static String exactTuple(ReconType t, MatchRecord r) {
         return switch (t) {
             case R1 -> val(r.quantity());
+            case R5 -> join(val(r.quantity()), val(r.price()));
+            case R4 -> "";
             case R3 ->
                     val(r.quantity())
                             + "|"
@@ -156,7 +158,8 @@ public final class Matcher {
 
     private static String bucket(ReconType t, MatchRecord r) {
         return switch (t) {
-            case R1 -> join(r.accountId(), r.securityId(), r.ccy());
+            case R5 -> join(r.accountId(), r.securityId(), r.ccy(), date(r.tradeDate()));
+            case R1, R4 -> join(r.accountId(), r.securityId(), r.ccy());
             case R3 ->
                     join(
                             r.accountId(),
@@ -213,6 +216,13 @@ public final class Matcher {
     private static BigDecimal score(
             ReconType t, MatchRecord i, MatchRecord e, ToleranceRules r, BusinessCalendar cal) {
         BigDecimal score = ZERO;
+        if (t == ReconType.R4) return null;
+        if (t == ReconType.R5) {
+            if (!within(i.quantity(), e.quantity(), r.quantityAbsolute())
+                    || !within(i.price(), e.price(), r.priceBasisPoints(), true)) return null;
+            return ratio(diff(i.quantity(), e.quantity()), r.quantityAbsolute())
+                    .add(ratio(bps(i.price(), e.price()), r.priceBasisPoints()), MC);
+        }
         if (t == ReconType.R1) {
             if (!within(i.quantity(), e.quantity(), r.quantityAbsolute())) return null;
             score = score.add(ratio(diff(i.quantity(), e.quantity()), r.quantityAbsolute()));
@@ -328,22 +338,20 @@ public final class Matcher {
                                                 context.rules().forType(input.type()),
                                                 internalAmount,
                                                 targetIsInternal ? amount : targetAmount);
-                                boolean qualifies =
-                                        input.type() == ReconType.R3
-                                                ? quantityResidual.compareTo(
-                                                                        context.rules()
-                                                                                .forType(
-                                                                                        input
-                                                                                                .type())
-                                                                                .quantityAbsolute())
-                                                                <= 0
-                                                        && amountResidual.compareTo(amountTolerance)
-                                                                <= 0
-                                                : amountResidual.compareTo(amountTolerance) <= 0;
+                                var rules = context.rules().forType(input.type());
+                                boolean quantityOk = quantityResidual.compareTo(rules.quantityAbsolute()) <= 0;
+                                boolean amountOk = amountResidual.compareTo(amountTolerance) <= 0;
+                                boolean qualifies = switch (input.type()) {
+                                    case R5 -> quantityOk;
+                                    case R3 -> quantityOk && amountOk;
+                                    case R2B -> amountOk;
+                                    default -> throw new IllegalStateException("Unexpected pass 3 type");
+                                };
                                 if (qualifies) {
                                     var immutableSubset = List.copyOf(subset);
                                     qualifying.add(immutableSubset);
-                                    residuals.put(immutableSubset, amountResidual);
+                                    residuals.put(immutableSubset, input.type() == ReconType.R5
+                                            ? quantityResidual : amountResidual);
                                 }
                             });
                 }
@@ -397,6 +405,11 @@ public final class Matcher {
             ReconType type, MatchRecord target, MatchRecord record, MatchContext context) {
         if (!eq(target.accountId(), record.accountId()) || !eq(target.ccy(), record.ccy()))
             return false;
+        if (type == ReconType.R5) {
+            var ibor = target.side() == Side.INT ? target : record;
+            var abor = target.side() == Side.INT ? record : target;
+            return within(ibor.price(), abor.price(), context.rules().forType(type).priceBasisPoints(), true);
+        }
         if (type == ReconType.R3
                 && (!eq(target.securityId(), record.securityId())
                         || !eq(target.tradeSide(), record.tradeSide())
@@ -497,7 +510,9 @@ public final class Matcher {
                                 input.fundId(),
                                 i.accountId(),
                                 securityOrRef,
-                                ReasonFamily.of(primary));
+                                ReasonFamily.of(input.type(), primary),
+                                BreakKeys.detailIdentity(input.type(),
+                                        List.of(i.recordId()), List.of(e.recordId())));
                 breaks.add(
                         new Break(
                                 PassLabel.P2B,
@@ -600,9 +615,13 @@ public final class Matcher {
             ReconType type, MatchRecord internal, MatchRecord external, MatchContext context) {
         var tolerance = context.rules().forType(type);
         var failures = new ArrayList<ReasonCode>();
-        if (type == ReconType.R1) {
+        if (type == ReconType.R4) return List.of();
+        if (type == ReconType.R1 || type == ReconType.R5) {
             if (!within(internal.quantity(), external.quantity(), tolerance.quantityAbsolute()))
                 failures.add(ReasonCode.QTY_DIFF);
+            if (type == ReconType.R5
+                    && !within(internal.price(), external.price(), tolerance.priceBasisPoints(), true))
+                failures.add(ReasonCode.LOT_COST_DIFF);
         } else if (type == ReconType.R3) {
             if (!within(internal.quantity(), external.quantity(), tolerance.quantityAbsolute()))
                 failures.add(ReasonCode.QTY_DIFF);
@@ -629,6 +648,10 @@ public final class Matcher {
     }
 
     private static BigDecimal signed(ReconType type, MatchRecord internal, MatchRecord external) {
+        if (type == ReconType.R4 || type == ReconType.R5) {
+            var quantity = internal == null ? ZERO : internal.quantity();
+            return quantity.subtract(external == null ? ZERO : external.quantity(), MC);
+        }
         BigDecimal internalValue =
                 type == ReconType.R1
                         ? internal == null ? null : internal.quantity()
@@ -724,7 +747,8 @@ public final class Matcher {
 
     private static String crossKey(ReconType type, MatchRecord record) {
         return switch (type) {
-            case R1 -> join(record.accountId(), record.securityId());
+            case R5 -> join(record.accountId(), record.securityId(), date(record.tradeDate()));
+            case R1, R4 -> join(record.accountId(), record.securityId());
             case R3 ->
                     join(
                             record.accountId(),
@@ -744,8 +768,9 @@ public final class Matcher {
     private static boolean crossEligible(
             ReconType t, MatchRecord i, MatchRecord e, MatchContext ctx) {
         if (!eq(i.accountId(), e.accountId()) || eq(i.ccy(), e.ccy())) return false;
-        if (t == ReconType.R1)
+        if (t == ReconType.R1 || t == ReconType.R4 || t == ReconType.R5)
             return eq(i.securityId(), e.securityId())
+                    && (t != ReconType.R5 || eq(i.tradeDate(), e.tradeDate()))
                     && within(
                             i.quantity(), e.quantity(), ctx.rules().forType(t).quantityAbsolute());
         if (t == ReconType.R3)
@@ -783,20 +808,18 @@ public final class Matcher {
                         .filter(Objects::nonNull)
                         .findFirst()
                         .orElse(null);
-        String breakKey =
-                BreakKeys.of(
-                        input.type(),
-                        input.fundId(),
-                        account,
-                        keySecurity,
-                        ReasonFamily.of(reason));
+        var internalIds = ids(internal, Side.INT);
+        var externalIds = ids(external, Side.EXT);
+        String breakKey = BreakKeys.of(input.type(), input.fundId(), account, keySecurity,
+                ReasonFamily.of(input.type(), reason),
+                BreakKeys.detailIdentity(input.type(), internalIds, externalIds));
         return new Break(
                 pass,
                 reason,
                 List.of(),
                 explained,
-                ids(internal, Side.INT),
-                ids(external, Side.EXT),
+                internalIds,
+                externalIds,
                 diff,
                 account,
                 keySecurity,
@@ -830,7 +853,7 @@ public final class Matcher {
 
     private static String securityOrRef(ReconType type, MatchRecord record) {
         return switch (type) {
-            case R1 -> record.securityId();
+            case R1, R4, R5 -> record.securityId();
             case R3 -> join(record.securityId(), record.tradeSide(), date(record.tradeDate()));
             case R2B -> record.ref();
             case R2A -> record.ccy();

@@ -6,7 +6,10 @@ public enum PassLabel {
     P2("2"),
     P3("3"),
     P2B("2b"),
-    P4("4");
+    P4("4"),
+    P5("5"),
+    BOOK("book"),
+    COMPONENT("component");
     private final String csv;
 
     PassLabel(String csv) {
