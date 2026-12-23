@@ -96,6 +96,16 @@ class BookChecksTest {
         IborValuationRecord one = new IborValuationRecord(feed("IBOR_VALUATION", "V1"), BigDecimal.ONE, "x", null, BigDecimal.ONE, BigDecimal.ZERO, null);
         assertThat(BookChecks.iborValuationOrphan(List.of(one), List.of())).extracting(DqResult::code).containsExactly("IBOR_VALUATION_ORPHAN");
     }
+    @Test void q13ValuationInDifferentCurrencyIsOrphan() {
+        FeedRecord valuationFeed = feed("IBOR_VALUATION", "V1");
+        valuationFeed = new FeedRecord(valuationFeed.identity(), valuationFeed.source(), valuationFeed.fundId(),
+                valuationFeed.asOfDate(), valuationFeed.recordType(), valuationFeed.accountId(),
+                valuationFeed.securityId(), "EUR", valuationFeed.rawPayload(), valuationFeed.batchId());
+        IborValuationRecord valuation = new IborValuationRecord(valuationFeed, BigDecimal.ONE, "x", null,
+                BigDecimal.ONE, BigDecimal.ZERO, null);
+        assertThat(BookChecks.iborValuationOrphan(List.of(valuation), List.of(position("1"))))
+                .extracting(DqResult::code).containsExactly("IBOR_VALUATION_ORPHAN");
+    }
     @Test void q14MissingTermsBlocksBondAccrual() {
         IborValuationRecord one = new IborValuationRecord(feed("IBOR_VALUATION", "V1"), BigDecimal.ONE, "x", null, BigDecimal.ONE, BigDecimal.ONE, "30/360");
         assertThat(BookChecks.missingSecurityTerms(List.of(one), Set.of("S"), Set.of())).extracting(DqResult::code)

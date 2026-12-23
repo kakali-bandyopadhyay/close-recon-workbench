@@ -221,6 +221,10 @@ public class RunService {
     lines.add("calendar:" + referenceIds.get("CALENDAR") + "\n");
     lines.add("expected_sources:" + referenceIds.get("EXPECTED_SOURCES") + "\n");
     lines.add("match_rules:" + referenceIds.get("MATCH_RULES") + "\n");
+    if ("R4".equals(reconType) || "R5".equals(reconType)) {
+      lines.add("security_terms:" + referenceIds.get("SECURITY_TERMS") + "\n");
+      lines.add("ownership:" + referenceIds.get("OWNERSHIP") + "\n");
+    }
     lines.add("matcher:" + buildInfo.matcherBuildId() + "\n");
     String runId = ContentHash.sha256(String.join("", lines));
     String status = complete ? "COMPLETE" : "BLOCKED_INCOMPLETE";
@@ -237,9 +241,10 @@ public class RunService {
                 "INSERT INTO"
                     + " recon_run(id,fund_id,recon_type,as_of_date,status,xref_snapshot_id,fx_snapshot_id,"
                     + "calendar_snapshot_id,expected_sources_snapshot_id,match_rules_snapshot_id,"
+                    + "security_terms_snapshot_id,ownership_snapshot_id,"
                     + "matcher_build_id,input_digest,trigger_id,git_commit)"
                     + " VALUES"
-                    + " (:id,:fund,:type,:date,:status,:xref,:fx,:calendar,:expected,:rules,:matcher,:digest,:trigger,:git)"
+                    + " (:id,:fund,:type,:date,:status,:xref,:fx,:calendar,:expected,:rules,:terms,:ownership,:matcher,:digest,:trigger,:git)"
                     + " ON CONFLICT(id) DO NOTHING")
             .param("id", runId)
             .param("fund", fund)
@@ -251,6 +256,8 @@ public class RunService {
             .param("calendar", referenceIds.get("CALENDAR"))
             .param("expected", referenceIds.get("EXPECTED_SOURCES"))
             .param("rules", referenceIds.get("MATCH_RULES"))
+            .param("terms", ("R4".equals(reconType) || "R5".equals(reconType)) ? referenceIds.get("SECURITY_TERMS") : null)
+            .param("ownership", ("R4".equals(reconType) || "R5".equals(reconType)) ? referenceIds.get("OWNERSHIP") : null)
             .param("matcher", buildInfo.matcherBuildId())
             .param("digest", inputDigest)
             .param("trigger", triggerId)

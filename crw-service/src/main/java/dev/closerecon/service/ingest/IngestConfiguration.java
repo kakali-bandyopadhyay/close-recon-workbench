@@ -3,6 +3,7 @@ package dev.closerecon.service.ingest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import dev.closerecon.core.calendar.BusinessCalendar;
+import dev.closerecon.core.lots.ReliefMethod;
 import java.io.InputStream;
 import java.time.Clock;
 import java.time.LocalTime;
@@ -45,19 +46,61 @@ public class IngestConfiguration {
     ObjectMapper yaml = new ObjectMapper(new YAMLFactory());
     try (InputStream in =
         loader.getResource("classpath:config/expected-sources.yml").getInputStream()) {
-      return yaml.readValue(in, ExpectedSources.class);
+      ExpectedSources expected = yaml.readValue(in, ExpectedSources.class);
+      expected.validateBooksConfiguration();
+      return expected;
     }
   }
 
   public record ExpectedSources(List<FundSources> funds) {
+    public ExpectedSources {
+      funds = List.copyOf(funds);
+    }
+
+    public void validateBooksConfiguration() {
+      for (FundSources fund : funds) {
+        if (!fund.reconTypes().containsKey("R4") && !fund.reconTypes().containsKey("R5")) continue;
+        if (fund.aborTradeCutoffUtc() == null || fund.aborTradeCutoffUtc().isBlank())
+          throw new IllegalArgumentException("Fund " + fund.fundId() + " requires aborTradeCutoffUtc for R4/R5");
+        if (fund.reliefMethods() == null || fund.reliefMethods().ibor() == null
+            || fund.reliefMethods().abor() == null || fund.reliefMethods().overrides() == null)
+          throw new IllegalArgumentException("Fund " + fund.fundId() + " requires reliefMethods.ibor, reliefMethods.abor and reliefMethods.overrides for R4/R5");
+        for (ReliefOverride override : fund.reliefMethods().overrides()) {
+          if (override.security() == null || override.security().isBlank()
+              || (override.ibor() == null && override.abor() == null))
+            throw new IllegalArgumentException("Fund " + fund.fundId() + " has an invalid relief-method override");
+        }
+      }
+    }
+
     public FundSources fund(String id) {
       return funds.stream().filter(f -> f.fundId().equals(id)).findFirst().orElse(null);
     }
   }
 
-  public record FundSources(String fundId, String cutoffUtc, Map<String, List<String>> reconTypes) {
+  public record FundSources(
+      String fundId,
+      String cutoffUtc,
+      String aborTradeCutoffUtc,
+      ReliefMethods reliefMethods,
+      Map<String, List<String>> reconTypes) {
+    public FundSources(String fundId, String cutoffUtc, Map<String, List<String>> reconTypes) {
+      this(fundId, cutoffUtc, null, null, reconTypes);
+    }
+
     public LocalTime cutoff() {
       return LocalTime.parse(cutoffUtc);
     }
+
+    public LocalTime aborTradeCutoff() {
+      if (aborTradeCutoffUtc == null || aborTradeCutoffUtc.isBlank())
+        throw new IllegalStateException("Missing aborTradeCutoffUtc for fund " + fundId);
+      return LocalTime.parse(aborTradeCutoffUtc);
+    }
   }
+
+  public record ReliefMethods(
+      ReliefMethod ibor, ReliefMethod abor, List<ReliefOverride> overrides) {}
+
+  public record ReliefOverride(String security, ReliefMethod ibor, ReliefMethod abor) {}
 }

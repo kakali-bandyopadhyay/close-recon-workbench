@@ -8,6 +8,7 @@ import dev.closerecon.service.ingest.IngestStatusQuery;
 import dev.closerecon.service.reference.MatcherBuildInfo;
 import dev.closerecon.service.reference.ReferenceSnapshots;
 import dev.closerecon.service.runs.RunService;
+import dev.closerecon.service.runs.EffectiveBreakTiming;
 import dev.closerecon.service.signoff.AuditChainVerifier;
 import dev.closerecon.service.signoff.CloseTransitionService;
 import dev.closerecon.service.signoff.PostCloseExceptionService;
@@ -33,10 +34,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @RestController
 @RequestMapping("/api/v1")
 public class ReconController {
+  private static final ObjectMapper DETAILS_MAPPER =
+      new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
   private final JdbcClient jdbc;
   private final RunService runs;
   private final IngestStatusQuery ingest;
@@ -46,6 +51,7 @@ public class ReconController {
   private final CloseTransitionService closeTransitions;
   private final PostCloseExceptionService postCloseExceptions;
   private final AuditChainVerifier auditVerifier;
+  private final EffectiveBreakTiming breakTiming;
 
   public ReconController(
       JdbcClient jdbc,
@@ -56,7 +62,8 @@ public class ReconController {
       BusinessCalendar calendar,
       CloseTransitionService closeTransitions,
       PostCloseExceptionService postCloseExceptions,
-      AuditChainVerifier auditVerifier) {
+      AuditChainVerifier auditVerifier,
+      EffectiveBreakTiming breakTiming) {
     this.jdbc = jdbc;
     this.runs = runs;
     this.ingest = ingest;
@@ -66,6 +73,7 @@ public class ReconController {
     this.closeTransitions = closeTransitions;
     this.postCloseExceptions = postCloseExceptions;
     this.auditVerifier = auditVerifier;
+    this.breakTiming = breakTiming;
   }
 
   @GetMapping("/recon-runs/{id}")
@@ -338,32 +346,43 @@ public class ReconController {
   }
 
   @GetMapping("/breaks")
-  public Map<String, Object> breaks(
+  public ResponseEntity<?> breaks(
       @RequestParam String fundId,
       @RequestParam LocalDate asOfDate,
       @RequestParam String reconType,
       @RequestParam(required = false) String ageBucket,
-      @RequestParam(required = false) String status) {
-    List<Map<String, Object>> breakRows = breakRows(fundId, asOfDate, reconType, ageBucket, status);
-    return map(breakRows, "breaks", carriedItems(fundId, asOfDate, reconType), "carriedItems");
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String owner,
+      @RequestParam(required = false) String component,
+      jakarta.servlet.http.HttpServletRequest request) {
+    List<Map<String, Object>> breakRows = breakRows(fundId, asOfDate, reconType, ageBucket, status, owner, component);
+    breakRows.forEach(row -> row.remove("usdEffectRaw"));
+    if (acceptsCsv(request))
+      return report(breakRows, breakColumns(), request);
+    return ResponseEntity.ok(map(breakRows, "breaks", carriedItems(fundId, asOfDate, reconType), "carriedItems"));
   }
 
   private List<Map<String, Object>> breakRows(
-      String fundId, LocalDate asOfDate, String reconType, String ageBucket, String status) {
+      String fundId, LocalDate asOfDate, String reconType, String ageBucket, String status,
+      String owner, String component) {
+    String effectiveRunId = breakTiming.effectiveRunId(fundId, reconType, asOfDate);
+    if (effectiveRunId == null) return List.of();
     List<Map<String, Object>> rows =
         jdbc.sql(
                 "SELECT"
                     + " b.id,b.run_id,b.break_key,b.reason_code,b.fund_id,b.recon_type,b.as_of_date,"
                     + "b.account_id,b.security_or_ref,e.episode_no,e.first_seen,e.last_seen,e.status,"
-                    + "e.resolved_on,c.comment,b.details"
-                    + " FROM break b LEFT JOIN break_episode e ON e.break_key=b.break_key AND"
-                    + " e.fund_id=b.fund_id AND e.recon_type=b.recon_type LEFT JOIN commentary c ON"
-                    + " c.break_key=b.break_key AND c.as_of_date=b.as_of_date WHERE b.fund_id=:fund"
-                    + " AND b.as_of_date=:date AND b.recon_type=:type ORDER BY"
-                    + " b.break_key,e.episode_no,c.created_at")
+                    + "e.resolved_on,c.comment,b.details,b.owner_team,b.component,b.usd_effect,b.usd_effect_status"
+                    + " FROM break b LEFT JOIN LATERAL (SELECT ep.* FROM break_episode ep WHERE ep.break_key=b.break_key "
+                    + "AND ep.fund_id=b.fund_id AND ep.recon_type=b.recon_type AND ep.first_seen<=:date "
+                    + "AND (ep.resolved_on IS NULL OR ep.resolved_on>:date) ORDER BY ep.episode_no DESC LIMIT 1) e ON true"
+                    + " LEFT JOIN LATERAL (SELECT cm.comment FROM commentary cm WHERE cm.break_key=b.break_key "
+                    + "AND cm.as_of_date=:date ORDER BY cm.created_at DESC LIMIT 1) c ON true"
+                    + " WHERE b.run_id=:run AND b.fund_id=:fund AND b.as_of_date=:date AND b.recon_type=:type ORDER BY b.break_key")
             .param("fund", fundId)
             .param("date", asOfDate)
             .param("type", reconType)
+            .param("run", effectiveRunId)
             .query(
                 (rs, n) -> {
                   Long age =
@@ -397,7 +416,7 @@ public class ReconController {
                           "firstSeen",
                           rs.getObject("last_seen"),
                           "lastSeen",
-                          rs.getString("status"),
+                          rs.getObject("episode_no") == null ? null : "OPEN",
                           "status",
                           rs.getObject("resolved_on"),
                           "resolvedOn",
@@ -408,21 +427,34 @@ public class ReconController {
                           rs.getString("comment"),
                           "commentary",
                           details(rs.getString("details"), rs.getString("recon_type"), rs.getString("reason_code")),
-                          "details");
+                          "details",
+                          rs.getString("owner_team"), "owner",
+                          rs.getString("component"), "component",
+                          roundMoney(rs.getBigDecimal("usd_effect")), "usdEffect",
+                          rs.getBigDecimal("usd_effect"), "usdEffectRaw",
+                          rs.getString("usd_effect_status"), "usdEffectStatus",
+                          false,
+                          "overdueTiming");
                   return row;
                 })
             .list();
+    Map<String, Boolean> overdue = breakTiming.overdueTiming(fundId, reconType, asOfDate,
+        rows.stream().map(row -> row.get("breakKey").toString()).distinct().toList());
+    rows.forEach(row -> row.put("overdueTiming", overdue.getOrDefault(row.get("breakKey").toString(), false)));
     return rows.stream()
         .filter(row -> ageBucket == null || ageBucket.equals(row.get("ageBucket")))
         .filter(row -> status == null || status.equals(row.get("status")))
+        .filter(row -> owner == null || owner.equals(row.get("owner")))
+        .filter(row -> component == null || component.equals(row.get("component")))
         .toList();
   }
 
   private Map<String, Object> details(String raw, String reconType, String reasonCode) {
     try {
-      Map<String, Object> value = new com.fasterxml.jackson.databind.ObjectMapper()
+      Map<String, Object> value = DETAILS_MAPPER
           .readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<>() { });
       value.putIfAbsent("kind", reconType + "." + reasonCode);
+      value.replaceAll((key, item) -> roundDetail(key, item));
       return value;
     } catch (Exception e) {
       return Map.of("kind", reconType + "." + reasonCode);
@@ -525,7 +557,8 @@ public class ReconController {
       @RequestParam String reconType,
       jakarta.servlet.http.HttpServletRequest request) {
     List<Map<String, Object>> rows =
-        new ArrayList<>(breakRows(fundId, asOfDate, reconType, null, "OPEN"));
+        new ArrayList<>(breakRows(fundId, asOfDate, reconType, null, null, null, null));
+    rows.forEach(row -> row.remove("usdEffectRaw"));
     rows.forEach(row -> row.put("type", "BREAK"));
     for (Map<String, Object> carried : carriedItems(fundId, asOfDate, reconType)) {
       rows.add(
@@ -565,8 +598,50 @@ public class ReconController {
             "ageBusinessDays",
             "ageBucket",
             "episodeNo",
-            "commentary"),
+            "commentary",
+            "owner",
+            "component",
+            "overdueTiming",
+            "usdEffect",
+            "usdEffectStatus"),
         request);
+  }
+
+  @GetMapping("/reports/ibor-abor-summary")
+  public ResponseEntity<?> iborAborSummary(
+      @RequestParam LocalDate asOf,
+      @RequestParam String fund,
+      jakarta.servlet.http.HttpServletRequest request) {
+    Map<String, SummaryTotal> totals = new java.util.TreeMap<>();
+    for (String type : List.of("R4", "R5"))
+      for (Map<String, Object> row : breakRows(fund, asOf, type, null, null, null, null)) {
+        String owner = row.get("owner") == null ? "Trade Support" : row.get("owner").toString();
+        String reason = row.get("reasonCode").toString();
+        String bucket = row.get("ageBucket") == null ? null : row.get("ageBucket").toString();
+        String key = owner + "|" + reason + "|" + bucket;
+        SummaryTotal total = totals.computeIfAbsent(key, ignored -> new SummaryTotal(owner, reason, bucket));
+        total.count++;
+        if (row.get("usdEffectRaw") instanceof java.math.BigDecimal amount) total.effect = total.effect.add(amount);
+        else total.withoutEffect++;
+      }
+    List<Map<String, Object>> rows = totals.values().stream().map(total -> map(total.owner, "owner",
+        total.reason, "reasonCode", total.bucket, "ageBucket", total.count, "count",
+        roundMoney(total.effect), "usdEffect", total.withoutEffect, "withoutEffect")).toList();
+    return report(rows, List.of("owner", "reasonCode", "ageBucket", "count", "usdEffect", "withoutEffect"), request);
+  }
+
+  private static final class SummaryTotal {
+    final String owner;
+    final String reason;
+    final String bucket;
+    long count;
+    long withoutEffect;
+    java.math.BigDecimal effect = java.math.BigDecimal.ZERO;
+    SummaryTotal(String owner, String reason, String bucket) {
+      this.owner = owner;
+      this.reason = reason;
+      this.bucket = bucket;
+    }
   }
 
   @GetMapping("/reports/close-status")
@@ -599,7 +674,7 @@ public class ReconController {
       for (Map<String, Object> row : rows) {
         for (int i = 0; i < columns.size(); i++) {
           if (i > 0) csv.append(',');
-          csv.append(csvCell(row.get(columns.get(i))));
+          csv.append(csvCell(csvValue(row, columns.get(i))));
         }
         csv.append("\r\n");
       }
@@ -610,8 +685,51 @@ public class ReconController {
     return ResponseEntity.ok(rows);
   }
 
+  private boolean acceptsCsv(jakarta.servlet.http.HttpServletRequest request) {
+    return request.getHeader(HttpHeaders.ACCEPT) != null
+        && request.getHeader(HttpHeaders.ACCEPT).contains("text/csv");
+  }
+
+  private List<String> breakColumns() {
+    List<String> columns = new ArrayList<>(List.of("id", "runId", "breakKey", "reasonCode", "fundId",
+        "reconType", "asOfDate", "accountId", "securityOrRef", "episodeNo", "firstSeen", "lastSeen",
+        "resolvedOn", "status", "ageBusinessDays", "ageBucket", "commentary", "owner", "component",
+        "overdueTiming", "usdEffect", "usdEffectStatus"));
+    for (String key : List.of("kind", "pass", "explained", "ibor_book_cost_local", "abor_book_cost_local",
+        "diff_local", "ccy", "fx_to_usd", "fx_flag", "ibor_method", "abor_method", "cost_basis_shift_local",
+        "cost_basis_shift_usd", "book_cost_diff_local", "book_cost_diff_usd", "invalid_inputs", "price_ibor",
+        "price_abor", "price_source_ibor", "price_source_abor", "price_time_ibor", "price_time_abor", "fx_ibor",
+        "fx_abor", "ai_ibor", "ai_abor", "day_count_ibor", "day_count_abor", "day_count_tag", "ai_ibor_recomputed",
+        "qty_ibor", "qty_abor", "post_cutoff_qty")) columns.add("d_" + key);
+    return columns;
+  }
+
+  private Object csvValue(Map<String, Object> row, String column) {
+    if (!column.startsWith("d_")) return row.get(column);
+    Object value = ((Map<?, ?>) row.get("details")).get(column.substring(2));
+    if (column.equals("d_invalid_inputs") && value instanceof List<?> items) {
+      return items.stream().map(item -> {
+        Map<?, ?> input = (Map<?, ?>) item;
+        return input.get("book") + "." + input.get("field") + "=" + input.get("value");
+      }).collect(java.util.stream.Collectors.joining(";"));
+    }
+    return value;
+  }
+
+  private Object roundDetail(String key, Object value) {
+    if (value instanceof java.math.BigDecimal decimal
+        && (key.endsWith("_usd") || key.endsWith("_local") || key.startsWith("ai_")))
+      return roundMoney(decimal);
+    return value;
+  }
+
+  private java.math.BigDecimal roundMoney(java.math.BigDecimal value) {
+    return value == null ? null : value.setScale(2, java.math.RoundingMode.HALF_EVEN);
+  }
+
   private String csvCell(Object value) {
-    String text = value == null ? "" : value.toString();
+    String text = value == null ? "" : value instanceof java.math.BigDecimal decimal
+        ? decimal.toPlainString() : value.toString();
     return "\"" + text.replace("\"", "\"\"") + "\"";
   }
 

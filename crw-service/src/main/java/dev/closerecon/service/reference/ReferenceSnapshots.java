@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class ReferenceSnapshots {
   private static final List<String> KINDS =
-      List.of("SECURITY_XREF", "FX", "CALENDAR", "EXPECTED_SOURCES", "MATCH_RULES");
+      List.of("SECURITY_XREF", "FX", "CALENDAR", "EXPECTED_SOURCES", "MATCH_RULES", "SECURITY_TERMS", "OWNERSHIP");
   private final ResourceLoader resources;
   private final JdbcClient jdbc;
   private final ObjectMapper json;
@@ -49,6 +49,7 @@ public class ReferenceSnapshots {
       List<Map<String, String>> securities = csv("classpath:config/reference/securities.csv");
       List<Map<String, String>> xrefs = csv("classpath:config/reference/security_xref.csv");
       List<Map<String, String>> rates = csv("classpath:config/reference/fx_rates.csv");
+      List<Map<String, String>> terms = csv("classpath:config/reference/security_terms.csv");
       securities.sort(Comparator.comparing(row -> row.get("security_id")));
       xrefs.sort(
           Comparator.comparing(
@@ -56,17 +57,22 @@ public class ReferenceSnapshots {
       rates.sort(
           Comparator.comparing(
               row -> row.get("rate_date") + "|" + row.get("from_ccy") + "|" + row.get("to_ccy")));
+      terms.sort(Comparator.comparing(row -> row.get("security_id")));
 
       ObjectNode xrefContent = json.createObjectNode();
       xrefContent.set("securities", arrayOfRows(securities));
       xrefContent.set("security_xref", arrayOfRows(xrefs));
       ObjectNode fxContent = json.createObjectNode();
       fxContent.set("fx_rates", arrayOfRows(rates));
+      ObjectNode termsContent = json.createObjectNode();
+      termsContent.set("security_terms", arrayOfRows(terms));
       JsonNode calendar = yaml.readTree(resource("classpath:config/holidays.yml").getInputStream());
       JsonNode expected =
           yaml.readTree(resource("classpath:config/expected-sources.yml").getInputStream());
       JsonNode matchRules =
           yaml.readTree(resource("classpath:config/match-rules.yml").getInputStream());
+      JsonNode ownership =
+          yaml.readTree(resource("classpath:config/ownership.yml").getInputStream());
 
       Map<String, String> ids = new LinkedHashMap<>();
       ids.put("SECURITY_XREF", insertSnapshot("SECURITY_XREF", xrefContent));
@@ -74,6 +80,8 @@ public class ReferenceSnapshots {
       ids.put("CALENDAR", insertSnapshot("CALENDAR", calendar));
       ids.put("EXPECTED_SOURCES", insertSnapshot("EXPECTED_SOURCES", expected));
       ids.put("MATCH_RULES", insertSnapshot("MATCH_RULES", matchRules));
+      ids.put("SECURITY_TERMS", insertSnapshot("SECURITY_TERMS", termsContent));
+      ids.put("OWNERSHIP", insertSnapshot("OWNERSHIP", ownership));
       writeReferenceTables(securities, xrefs, rates);
       current.set(Map.copyOf(ids));
       return current.get();

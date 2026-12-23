@@ -28,12 +28,64 @@ public final class UsdEffect {
                                        List<String> externalIds, Map<String, MatchRecord> records,
                                        MatchRecord internal, MatchRecord external) {
         return switch (type) {
-            case R4, R5 -> throw new IllegalStateException("No USD rule yet for " + type);
+            case R4 -> null;
+            case R5 -> r5(reason, internalIds, externalIds, records, internal, external);
             case R1 -> r1(reason, internal, external);
             case R2A -> r2a(reason, internal, external);
             case R2B -> r2b(reason, internalIds, externalIds, records, internal, external);
             case R3 -> r3(reason, internalIds, externalIds, records, internal, external);
         };
+    }
+
+    private static BigDecimal r5(ReasonCode reason, List<String> internalIds, List<String> externalIds,
+                                 Map<String, MatchRecord> records, MatchRecord internal, MatchRecord external) {
+        return switch (reason) {
+            case MISSING_INTERNAL, MISSING_EXTERNAL, SECURITY_ID_UNMAPPED ->
+                    grossPosition(present(internal, external));
+            case MANY_TO_ONE_UNRESOLVED, MANY_TO_ONE_AMBIGUOUS -> grossPosition(
+                    manyToOneTarget(internalIds, externalIds, records, internal, external));
+            case QTY_DIFF -> internal == null || external == null || internal.quantity() == null
+                    || external.quantity() == null || !valid(external.price()) ? null
+                    : internal.quantity().subtract(external.quantity()).abs().multiply(external.price());
+            case LOT_COST_DIFF -> internal == null || external == null || external.quantity() == null
+                    || internal.price() == null || external.price() == null ? null
+                    : external.quantity().multiply(internal.price().subtract(external.price()).abs());
+            case CCY_MISMATCH -> grossPosition(internal != null ? internal : external);
+            default -> null;
+        };
+    }
+
+    public static Result calculateR4(ReasonCode reason, List<String> internalIds, List<String> externalIds,
+                                     Map<String, PositionValue> iborValues,
+                                     Map<String, PositionValue> aborValues) {
+        if (!List.of(ReasonCode.MISSING_INTERNAL, ReasonCode.MISSING_EXTERNAL, ReasonCode.CCY_MISMATCH,
+                ReasonCode.SECURITY_ID_UNMAPPED, ReasonCode.DUPLICATE_EXTERNAL).contains(reason)) {
+            throw new IllegalArgumentException("Unsupported R4 effect reason: " + reason);
+        }
+        PositionValue value;
+        if (reason == ReasonCode.MISSING_INTERNAL) {
+            value = firstValid(externalIds, aborValues);
+        } else if (reason == ReasonCode.MISSING_EXTERNAL) {
+            value = firstValid(internalIds, iborValues);
+        } else {
+            value = firstValid(internalIds, iborValues);
+            if (!valid(value)) value = firstValid(externalIds, aborValues);
+        }
+        if (!valid(value)) return new Result(null, UsdEffectStatus.INPUT_INVALID);
+        return new Result(value.quantity().abs().multiply(value.price().abs()).multiply(value.fxToUsd()),
+                UsdEffectStatus.COMPUTED);
+    }
+
+    private static PositionValue firstValid(List<String> ids, Map<String, PositionValue> values) {
+        return ids.stream().map(values::get).filter(UsdEffect::valid).findFirst().orElse(null);
+    }
+
+    private static boolean valid(PositionValue value) {
+        return value != null && value.quantity() != null && value.price() != null && value.price().signum() > 0
+                && value.fxToUsd() != null && value.fxToUsd().signum() > 0;
+    }
+
+    public record PositionValue(BigDecimal quantity, BigDecimal price, BigDecimal fxToUsd) {
     }
 
     private static BigDecimal r1(ReasonCode reason, MatchRecord internal, MatchRecord external) {

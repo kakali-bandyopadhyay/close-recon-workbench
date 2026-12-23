@@ -10,6 +10,7 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 public final class BreakDetailsSchemaAssertions {
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -69,5 +70,15 @@ public final class BreakDetailsSchemaAssertions {
     }
     assertThat(SCHEMA.walk(JSON.createObjectNode().put("kind", "R9.UNKNOWN"), true).getErrors())
         .isNotEmpty();
+  }
+
+  public static Set<String> declaredKinds() {
+    try {
+      return JSON.readTree(Path.of("..", "docs", "break-details.schema.json").toFile()).path("oneOf")
+          .valueStream().map(branch -> branch.path("properties").path("kind").path("const").asText())
+          .collect(Collectors.toUnmodifiableSet());
+    } catch (Exception e) {
+      throw new IllegalStateException("Could not load break details schema", e);
+    }
   }
 }

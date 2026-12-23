@@ -100,6 +100,7 @@ class IngestIntegrationTest {
   @Autowired KafkaContainer kafkaContainer;
   @Autowired MutableClock clock;
   @Autowired KafkaListenerEndpointRegistry listenerRegistry;
+  @Autowired io.micrometer.core.instrument.MeterRegistry meters;
 
   @BeforeEach
   void clean() {
@@ -154,6 +155,16 @@ class IngestIntegrationTest {
             container -> {
               if (!container.isRunning()) container.start();
             });
+  }
+
+  @Test
+  void oneRecordEvaluatesItsSharedSourceOnce() {
+    var counter = meters.counter("crw.ingest.source.evaluations", "source", "INT_POS");
+    double before = counter.count();
+    Fixture position = feed("INT_POS", "POSITION", "EQUITY_LS", D, UUID.randomUUID(), null, null,
+        positionPayload("COUNT", 1));
+    ingest.acceptFeed(position.topic, 0, 1, position.json);
+    assertThat(counter.count() - before).isEqualTo(1.0);
   }
 
   @Test

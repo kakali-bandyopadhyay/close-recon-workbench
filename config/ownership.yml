@@ -1,0 +1,13 @@
+owners:
+  QTY_DIFF: Trade Support
+  TIMING_EXPLAINED: Trade Support
+  MISSING_INTERNAL: Trade Support
+  MISSING_EXTERNAL: Trade Support
+  LOT_COST_DIFF: Trade Support
+  LOT_RELIEF_METHOD_MISMATCH: Fund Accounting
+  BOOK_COST_DIFF: Fund Accounting
+  PRICE_DIFF: Pricing
+  FX_RATE_DIFF: Treasury
+  VALUATION_INPUT_INVALID: Pricing
+  ACCRUAL_DIFF: Fund Accounting
+default: Trade Support

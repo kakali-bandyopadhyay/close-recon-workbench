@@ -34,15 +34,17 @@ public class RunMatchingService {
     private final RunReferenceDataLoader references;
     private final ObjectMapper json;
     private final MeterRegistry meters;
+    private final BookRunService bookRuns;
     private final Matcher matcher = new Matcher();
 
     public RunMatchingService(JdbcClient jdbc, ActiveSetLoader activeSets, RunReferenceDataLoader references,
-                              ObjectMapper json, MeterRegistry meters) {
+                              ObjectMapper json, MeterRegistry meters, BookRunService bookRuns) {
         this.jdbc = jdbc;
         this.activeSets = activeSets;
         this.references = references;
         this.json = json;
         this.meters = meters;
+        this.bookRuns = bookRuns;
     }
 
     public MatchResult matchAndPersist(String runId, String fund, String reconType, LocalDate date,
@@ -58,6 +60,8 @@ public class RunMatchingService {
         List<MatchRecord> external = new ArrayList<>();
         addRecords(type, active, internal, external);
         RunReferenceDataLoader.LoadedReferences runReferences = references.load(runId);
+        if (type == ReconType.R4 || type == ReconType.R5)
+            return bookRuns.run(runId, fund, reconType, date, activeSources);
         List<Break> r2bBreaks = type == ReconType.R2A
                 ? computeR2bBreaks(fund, date, active, runReferences.matchContext()) : List.of();
         MatchInput input = new MatchInput(type, fund, date, internal, external, r2bBreaks);

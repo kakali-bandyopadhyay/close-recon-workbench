@@ -1127,7 +1127,8 @@ public final class SimulatorGenerator {
   public static void writeReference(Path dir, long seed) throws IOException {
     Path securities = dir.resolve("securities.csv"),
         xref = dir.resolve("security_xref.csv"),
-        fx = dir.resolve("fx_rates.csv");
+        fx = dir.resolve("fx_rates.csv"),
+        terms = dir.resolve("security_terms.csv");
     List<String> sec = Files.readAllLines(securities),
         xr = Files.readAllLines(xref),
         rates = Files.readAllLines(fx);
@@ -1152,10 +1153,14 @@ public final class SimulatorGenerator {
       int ix = n;
       next++;
     }
+    for (int n = 1501; n <= 1530; n++) {
+      String id = isin(n);
+      if (sec.stream().noneMatch(row -> row.startsWith(id + ","))) sec.add(id + ",BOND,USD");
+    }
     List<String> stableXref = new ArrayList<>();
     stableXref.add(xr.get(0));
     for (String row : xr.stream().skip(1).toList())
-      if (seedIds.contains(row.split(",")[2])) stableXref.add(row);
+      if (seedIds.contains(row.split(",")[2]) && !row.startsWith("ABOR,")) stableXref.add(row);
     for (String row : sec.stream().skip(1).toList()) {
       String id = row.split(",")[0];
       if (seedIds.contains(id)) continue;
@@ -1163,6 +1168,11 @@ public final class SimulatorGenerator {
       for (String source : List.of("CUST_A", "CUST_B", "PB_A", "PB_B"))
         stableXref.add(
             source + "," + xrefPrefix(source) + String.format("%04d", number) + "," + id);
+    }
+    for (String row : sec.stream().skip(1).toList()) {
+      String id = row.split(",")[0];
+      int number = Integer.parseInt(id.substring(2, 11));
+      stableXref.add("ABOR,AB-" + String.format("%04d", number) + "," + id);
     }
     for (LocalDate date = LocalDate.parse("2026-12-21");
         !date.isAfter(LocalDate.parse("2026-12-31"));
@@ -1181,6 +1191,11 @@ public final class SimulatorGenerator {
     Files.write(securities, sec, StandardCharsets.UTF_8);
     Files.write(xref, stableXref, StandardCharsets.UTF_8);
     Files.write(fx, rates, StandardCharsets.UTF_8);
+    List<String> termRows = new ArrayList<>();
+    termRows.add("security_id,coupon,frequency,day_count,last_coupon_date,next_coupon_date,notional_per_unit");
+    for (int n = 1501; n <= 1530; n++)
+      termRows.add(isin(n) + ",0.05,2,30/360,2026-09-15,2027-03-15,1000");
+    Files.write(terms, termRows, StandardCharsets.UTF_8);
   }
 
   private static String xrefPrefix(String source) {

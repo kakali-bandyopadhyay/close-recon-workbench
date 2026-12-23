@@ -62,25 +62,38 @@ class SimulatorGeneratorTest {
     List<String> securities = Files.readAllLines(tmp.resolve("securities.csv")),
         xref = Files.readAllLines(tmp.resolve("security_xref.csv")),
         fx = Files.readAllLines(tmp.resolve("fx_rates.csv"));
-    assertThat(securities).hasSize(1501);
+    assertThat(securities).hasSize(1531);
     assertThat(securities.subList(0, old.size())).isEqualTo(old);
     assertThat(securities.stream().skip(1).map(s -> s.split(",")[0]).allMatch(DqChecks::validIsin))
         .isTrue();
-    assertThat(xref).hasSize(6001);
+    assertThat(securities.stream().skip(1501).map(s -> s.split(",")[1]).toList())
+        .containsOnly("BOND");
+    assertThat(xref).hasSize(7651);
     assertThat(fx).hasSize(34);
     for (String id : securities.stream().skip(1).map(s -> s.split(",")[0]).toList())
-      for (String source : List.of("CUST_A", "CUST_B", "PB_A", "PB_B"))
+      for (String source : List.of("CUST_A", "CUST_B", "PB_A", "PB_B", "ABOR"))
         assertThat(xref).anyMatch(r -> r.endsWith("," + id) && r.startsWith(source + ","));
     assertThat(xref)
         .anyMatch(
             r -> r.startsWith("CUST_B,CB-") && r.endsWith("," + securities.get(11).split(",")[0]));
+    assertThat(xref).anyMatch(r -> r.startsWith("ABOR,AB-0008,") && r.endsWith("," + securities.get(8).split(",")[0]));
+    assertThat(Files.readAllLines(tmp.resolve("security_terms.csv"))).hasSize(31);
+    var referenceHashes = List.of("securities.csv", "security_xref.csv", "fx_rates.csv", "security_terms.csv")
+        .stream().map(name -> ContentHash.sha256(readBytes(tmp.resolve(name)))).toList();
     var hashes = xref.stream().map(ContentHash::sha256).toList();
     generator.writeReference(tmp, 42);
+    assertThat(List.of("securities.csv", "security_xref.csv", "fx_rates.csv", "security_terms.csv")
+        .stream().map(name -> ContentHash.sha256(readBytes(tmp.resolve(name)))).toList()).isEqualTo(referenceHashes);
     assertThat(
             Files.readAllLines(tmp.resolve("security_xref.csv")).stream()
                 .map(ContentHash::sha256)
                 .toList())
         .isEqualTo(hashes);
+  }
+
+  private static byte[] readBytes(Path path) {
+    try { return Files.readAllBytes(path); }
+    catch (Exception e) { throw new IllegalStateException(e); }
   }
 
   @Test

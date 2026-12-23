@@ -19,6 +19,7 @@ import dev.closerecon.service.runs.BreakEpisodeService;
 import dev.closerecon.service.runs.CloseLifecycleService;
 import dev.closerecon.service.runs.LifecyclePersistence;
 import dev.closerecon.service.runs.RunService;
+import dev.closerecon.service.runs.EffectiveBreakTiming;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -40,13 +41,14 @@ public class CloseTransitionService {
     private final BigDecimal threshold;
     private final PostCloseExceptionService postCloseExceptions;
     private final FundLock fundLock;
+    private final EffectiveBreakTiming breakTiming;
 
     public CloseTransitionService(JdbcClient jdbc, CloseLifecycleService closes, IngestStatusQuery ingest,
                                   LifecyclePersistence persistence, BreakEpisodeService episodes,
                                   RunService runs,
                                   @Value("${crw.materiality.threshold-usd:10000}") BigDecimal threshold,
                                   @Lazy PostCloseExceptionService postCloseExceptions,
-                                  FundLock fundLock) {
+                                  FundLock fundLock, EffectiveBreakTiming breakTiming) {
         this.jdbc = jdbc;
         this.closes = closes;
         this.ingest = ingest;
@@ -56,6 +58,7 @@ public class CloseTransitionService {
         this.threshold = threshold;
         this.postCloseExceptions = postCloseExceptions;
         this.fundLock = fundLock;
+        this.breakTiming = breakTiming;
     }
 
     @Transactional
@@ -151,16 +154,21 @@ public class CloseTransitionService {
                 .optional().orElse(null);
         int blocking = jdbc.sql("SELECT count(*) FROM dq_result WHERE run_id=:run AND severity='BLOCKING'")
                 .param("run", runId).query(Integer.class).single();
-        List<GuardBreak> breaks = jdbc.sql("SELECT b.break_key,b.reason_code,b.details->>'explained',b.usd_effect_status,"
+        List<GuardBreakRow> rows = jdbc.sql("SELECT b.break_key,b.reason_code,b.details->>'explained',b.usd_effect_status,"
                         + "b.usd_effect,EXISTS(SELECT 1 FROM commentary c WHERE c.break_key=b.break_key AND c.as_of_date=:date) "
                         + "FROM break b WHERE b.run_id=:run ORDER BY b.break_key")
                 .param("date", scope.date)
                 .param("run", runId)
-                .query((rs, row) -> new GuardBreak(rs.getString(1), ReasonCode.valueOf(rs.getString(2)),
+                .query((rs, row) -> new GuardBreakRow(rs.getString(1), ReasonCode.valueOf(rs.getString(2)),
                         rs.getString(3) == null ? null : Boolean.valueOf(rs.getString(3)),
                         rs.getString(4) == null ? null : UsdEffectStatus.valueOf(rs.getString(4)),
-                        rs.getBigDecimal(5), false, rs.getBoolean(6)))
+                        rs.getBigDecimal(5), rs.getBoolean(6)))
                 .list();
+        List<String> timingKeys = "R4".equals(scope.reconType)
+                ? rows.stream().map(GuardBreakRow::key).distinct().toList() : List.of();
+        var overdue = breakTiming.overdueTiming(scope.fund, scope.reconType, scope.date, timingKeys);
+        List<GuardBreak> breaks = rows.stream().map(row -> new GuardBreak(row.key(), row.reason(),
+                row.explained(), row.status(), row.effect(), overdue.getOrDefault(row.key(), false), row.commented())).toList();
         List<String> exceptions = jdbc.sql("SELECT id::text FROM post_close_exception WHERE close_id=:close "
                         + "AND status IN ('OPEN','REOPEN_PENDING') ORDER BY id")
                 .param("close", scope.id)
@@ -169,6 +177,9 @@ public class CloseTransitionService {
         return new GuardFacts(RunStatus.valueOf(status), latestComplete,
                 ingest.pendingInputReasons(scope.fund, scope.reconType, scope.date), blocking, breaks, exceptions);
     }
+
+    private record GuardBreakRow(String key, ReasonCode reason, Boolean explained, UsdEffectStatus status,
+                                 BigDecimal effect, boolean commented) { }
 
     private long etagVersion(UUID closeId, int versionNo) {
         return jdbc.sql("SELECT version FROM close_version WHERE close_id=:close AND version_no=:number")

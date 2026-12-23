@@ -178,7 +178,7 @@ public class IngestStateService {
     }
     String sourceState = evaluateSource(m.source_id(), m.fund_id(), f.asOf());
     if ("COMPLETE".equals(sourceState)) clearCompleteness(m.fund_id(), f.asOf(), m.source_id());
-    evaluateTriggers(m.fund_id(), f.asOf());
+    evaluateTriggers(m.fund_id(), f.asOf(), m.source_id(), Map.of(m.source_id(), sourceState));
     metric(m.source_id(), "stored");
   }
 
@@ -296,8 +296,10 @@ public class IngestStateService {
         .update();
     evaluateCorrections(m.source_id(), m.fund_id(), v.asOf());
     String status = evaluateBatch(m.source_id(), m.fund_id(), v.asOf(), m.batch_id());
-    evaluateSource(m.source_id(), m.fund_id(), v.asOf());
-    evaluateTriggers(m.fund_id(), v.asOf());
+    String sourceState = evaluateSource(m.source_id(), m.fund_id(), v.asOf());
+    Map<String, String> sourceStates = new HashMap<>();
+    sourceStates.put(m.source_id(), sourceState);
+    evaluateTriggers(m.fund_id(), v.asOf(), m.source_id(), sourceStates);
     metricBatch(status);
   }
 
@@ -315,12 +317,14 @@ public class IngestStateService {
 
   private void evaluateCutoff(FundSources fund, LocalDate date) {
     fundLock.acquire(fund.fundId());
+    Map<String, String> sourceStates = new HashMap<>();
+    fund.reconTypes().values().stream().flatMap(Collection::stream).distinct()
+        .forEach(source -> sourceStates.put(source, evaluateSource(source, fund.fundId(), date)));
     for (var recon : fund.reconTypes().entrySet()) {
       Map<String, String> states = new TreeMap<>();
       for (String source : recon.getValue())
-        states.put(source, evaluateSource(source, fund.fundId(), date));
+        states.put(source, sourceStates.get(source));
       if (states.values().stream().allMatch("COMPLETE"::equals)) {
-        evaluateTriggers(fund.fundId(), date);
         continue;
       }
       boolean completeTrigger =
@@ -418,6 +422,7 @@ public class IngestStateService {
           ContentHash.batch(messages),
           states);
     }
+    evaluateTriggers(fund.fundId(), date, null, sourceStates);
   }
 
   public Map<String, String> sourceStates(String fund, LocalDate date) {
@@ -811,6 +816,7 @@ public class IngestStateService {
   }
 
   private String evaluateSource(String source, String fund, LocalDate date) {
+    meters.counter("crw.ingest.source.evaluations", "source", source).increment();
     List<Integer> seqs =
         jdbc.sql(
                 "SELECT batch_seq FROM batch_manifest WHERE source_id=:s AND fund_id=:f AND"
@@ -854,12 +860,17 @@ public class IngestStateService {
     return incomplete == 0 ? "COMPLETE" : "INCOMPLETE";
   }
 
-  private void evaluateTriggers(String fund, LocalDate date) {
+  private void evaluateTriggers(
+      String fund, LocalDate date, String changedSource, Map<String, String> evaluatedStates) {
     FundSources cfg = expected.fund(fund);
     if (cfg == null) return;
     for (var entry : cfg.reconTypes().entrySet()) {
+      if (changedSource != null && !entry.getValue().contains(changedSource)) continue;
       Map<String, String> states = new TreeMap<>();
-      for (String s : entry.getValue()) states.put(s, evaluateSource(s, fund, date));
+      for (String s : entry.getValue()) {
+        String state = evaluatedStates.get(s);
+        states.put(s, state == null ? evaluateSource(s, fund, date) : state);
+      }
       if (states.values().stream().allMatch("COMPLETE"::equals)) {
         List<ContentHash.MessageDigestRow> rows =
             jdbc.sql(

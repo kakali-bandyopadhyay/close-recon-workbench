@@ -63,96 +63,6 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "const": "R1.PRICE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R1.AMOUNT_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R1.SETTLE_DATE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R1.VALUE_DATE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R1.BALANCE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
           "const": "R1.CCY_MISMATCH"
         },
         "pass": {
@@ -207,42 +117,6 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "const": "R1.MANY_TO_ONE_UNRESOLVED"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R1.MANY_TO_ONE_AMBIGUOUS"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
           "const": "R2A.MISSING_INTERNAL"
         },
         "pass": {
@@ -262,96 +136,6 @@
       "properties": {
         "kind": {
           "const": "R2A.MISSING_EXTERNAL"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.QTY_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.PRICE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.AMOUNT_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.SETTLE_DATE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.VALUE_DATE_DIFF"
         },
         "pass": {
           "type": "string"
@@ -405,78 +189,6 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "const": "R2A.SECURITY_ID_UNMAPPED"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.DUPLICATE_EXTERNAL"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.MANY_TO_ONE_UNRESOLVED"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2A.MANY_TO_ONE_AMBIGUOUS"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
           "const": "R2B.MISSING_INTERNAL"
         },
         "pass": {
@@ -513,61 +225,7 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "const": "R2B.QTY_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2B.PRICE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
           "const": "R2B.AMOUNT_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2B.SETTLE_DATE_DIFF"
         },
         "pass": {
           "type": "string"
@@ -603,61 +261,7 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "const": "R2B.BALANCE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
           "const": "R2B.CCY_MISMATCH"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2B.SECURITY_ID_UNMAPPED"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R2B.DUPLICATE_EXTERNAL"
         },
         "pass": {
           "type": "string"
@@ -783,61 +387,7 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "const": "R3.AMOUNT_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
           "const": "R3.SETTLE_DATE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R3.VALUE_DATE_DIFF"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R3.BALANCE_DIFF"
         },
         "pass": {
           "type": "string"
@@ -1442,24 +992,6 @@
     },
     {
       "required": [
-        "kind"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "R5.DUPLICATE_EXTERNAL"
-        },
-        "pass": {
-          "type": "string"
-        },
-        "explained": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    {
-      "required": [
         "kind",
         "ibor_book_cost_local",
         "abor_book_cost_local",
@@ -1588,6 +1120,42 @@
             "FX_INVALID",
             null
           ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "R5.MANY_TO_ONE_UNRESOLVED"
+        },
+        "pass": {
+          "type": "string"
+        },
+        "explained": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    {
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "R5.MANY_TO_ONE_AMBIGUOUS"
+        },
+        "pass": {
+          "type": "string"
+        },
+        "explained": {
+          "type": "boolean"
         }
       },
       "type": "object"

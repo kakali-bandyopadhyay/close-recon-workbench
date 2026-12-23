@@ -143,8 +143,8 @@ public final class BookChecks {
     public static List<DqResult> iborValuationOrphan(List<IborValuationRecord> valuations,
                                                      List<PositionRecord> positions) {
         Set<String> keys = new HashSet<>();
-        positions.forEach(p -> keys.add(key(p.sourceRecord().accountId(), p.sourceRecord().securityId())));
-        List<String> orphan = valuations.stream().map(v -> key(v.sourceRecord().accountId(), v.sourceRecord().securityId()))
+        positions.forEach(p -> keys.add(key(p.sourceRecord().accountId(), p.sourceRecord().securityId(), p.sourceRecord().currency())));
+        List<String> orphan = valuations.stream().map(v -> key(v.sourceRecord().accountId(), v.sourceRecord().securityId(), v.sourceRecord().currency()))
                 .filter(k -> !keys.contains(k)).toList();
         if (orphan.isEmpty()) return List.of();
         return List.of(new DqResult("IBOR_VALUATION_ORPHAN", DqSeverity.WARNING, orphan.size(),

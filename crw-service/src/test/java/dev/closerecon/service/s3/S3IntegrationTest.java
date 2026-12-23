@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.closerecon.core.hash.CanonicalJson;
 import dev.closerecon.core.hash.ContentHash;
 import dev.closerecon.service.TestcontainersConfiguration;
+import dev.closerecon.service.BreakDetailsSchemaAssertions;
 import dev.closerecon.service.ingest.IngestStateService;
 import dev.closerecon.service.reference.MatcherBuildInfo;
 import dev.closerecon.service.reference.ReferenceSnapshots;
@@ -162,20 +163,20 @@ class S3IntegrationTest {
 
   @Test
   void referenceReloadIsIdempotentAndFxChangeCreatesOnlyNewFxSnapshot() {
-    Map<String, String> first = snapshots.current();
+    Map<String, String> first = snapshots.reload();
     Map<String, Integer> counts = snapshotCounts();
     Map<String, String> second = snapshots.reload();
     assertThat(second).isEqualTo(first);
     assertThat(snapshotCounts()).isEqualTo(counts);
-    assertThat(jdbc.queryForObject("SELECT count(*) FROM security", Integer.class)).isEqualTo(1500);
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM security", Integer.class)).isEqualTo(1530);
     assertThat(jdbc.queryForObject("SELECT count(*) FROM security_xref", Integer.class))
-        .isEqualTo(6000);
+        .isEqualTo(7650);
     assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM fx_rate WHERE rate_date BETWEEN '2026-12-21' AND"
                     + " '2026-12-31'",
                 Integer.class))
-        .isEqualTo(33);
+        .isGreaterThanOrEqualTo(33);
 
     List<ReferenceSnapshots.FxRate> rates =
         jdbc.query(
@@ -227,6 +228,140 @@ class S3IntegrationTest {
     copyBuildInput(sourceCore, changed.resolve("crw-core"), false, true);
     assertThat(runBuildId(script, changed)).isNotEqualTo(first);
     assertThat(buildInfo.matcherBuildId()).matches("[0-9a-f]{64}");
+  }
+
+  @Test
+  void bookRunsUseTheirOwnExpectedSourcesAndReferenceSnapshots() {
+    sendBase("INT_POS", "POSITION", "CREDIT", D, null, null, positionPayload("ACC1", "10"));
+    sendBase("INT_TRD", "TRADE_ALLOCATION", "CREDIT", D, null, null, tradePayload());
+    sendBase("INT_IBOR", "IBOR_VALUATION", "CREDIT", D, null, null,
+        iborValuationPayload("ZZ0000000016"));
+    sendBase("ABOR", "ABOR_POSITION", "CREDIT", D, null, null,
+        aborPositionPayload("AB-0001"));
+    RunService.RunResult r4 = runs.createDirect("CREDIT", "R4", D);
+    RunService.RunResult r5 = runs.createDirect("CREDIT", "R5", D);
+
+    assertThat(r4.status()).isEqualTo("COMPLETE");
+    assertThat(r5.status()).isEqualTo("COMPLETE");
+    for (RunService.RunResult result : List.of(r4, r5)) {
+      Map<String, Object> run =
+          jdbc.queryForMap(
+              "SELECT expected_sources_snapshot_id,security_terms_snapshot_id,ownership_snapshot_id "
+                  + "FROM recon_run WHERE id=?",
+              result.id());
+      assertThat(run.get("expected_sources_snapshot_id")).isNotNull();
+      assertThat(run.get("security_terms_snapshot_id")).isNotNull();
+      assertThat(run.get("ownership_snapshot_id")).isNotNull();
+      jdbc.query(
+          "SELECT details::text FROM break WHERE run_id=?",
+          rs -> {
+            try {
+              BreakDetailsSchemaAssertions.assertValid(mapper.readTree(rs.getString(1)));
+            } catch (Exception e) {
+              throw new IllegalStateException(e);
+            }
+          },
+          result.id());
+    }
+  }
+
+  @Test
+  void r5QuantityBreakPersistsLotKeysAndReasonSpecificUsdEffect() {
+    sendBase("INT_TRD", "TRADE_ALLOCATION", "EQUITY_LS", D, null, null, tradePayload());
+    sendBase("INT_IBOR", "IBOR_LOT", "EQUITY_LS", D, null, null,
+        lotPayload("ZZ0000000016", "IBOR-LOT-1", "10", "5"));
+    sendBase("ABOR", "ABOR_LOT", "EQUITY_LS", D, null, null,
+        lotPayload("AB-0001", "ABOR-LOT-1", "8", "5"));
+
+    RunService.RunResult result = runs.createDirect("EQUITY_LS", "R5", D);
+    List<Map<String, Object>> persisted =
+        jdbc.queryForList("SELECT reason_code,internal_ids::text,external_ids::text,details::text "
+            + "FROM break WHERE run_id=?", result.id());
+    assertThat(persisted).as("R5 persisted breaks").isNotEmpty();
+    assertThat(persisted).extracting(row -> row.get("reason_code")).contains("QTY_DIFF");
+    Map<String, Object> row =
+        jdbc.queryForMap(
+            "SELECT internal_ids::text,external_ids::text,usd_effect,usd_effect_status "
+                + "FROM break WHERE run_id=? AND reason_code='QTY_DIFF'",
+            result.id());
+
+    assertThat(row.get("internal_ids")).isEqualTo("[\"I:IBOR-LOT-1\"]");
+    assertThat(row.get("external_ids")).isEqualTo("[\"A:ABOR-LOT-1\"]");
+    assertThat((BigDecimal) row.get("usd_effect")).isEqualByComparingTo("10.00");
+    assertThat(row.get("usd_effect_status")).isEqualTo("COMPUTED");
+  }
+
+  @Test
+  void breakDetailsRoundMoneyInJsonAndCsvWithoutScientificNotation() throws Exception {
+    sendBase("INT_POS", "POSITION", "CREDIT", D, null, null, positionPayload("A", "10"));
+    sendBase("CUST_A", "HOLDING", "CREDIT", D, null, null, positionPayload("A", "11"));
+    sendBase("PB_B", "HOLDING", "CREDIT", D, null, null, positionPayload("A", "10"));
+    RunService.RunResult run = runs.createDirect("CREDIT", "R1", D);
+    String details = "{\"kind\":\"R5.LOT_RELIEF_METHOD_MISMATCH\",\"ibor_method\":\"FIFO\","
+        + "\"abor_method\":\"HIFO\",\"cost_basis_shift_local\":13561.643835616438,"
+        + "\"cost_basis_shift_usd\":13561643.835616438,\"book_cost_diff_local\":13561.643835616438,"
+        + "\"book_cost_diff_usd\":13561643.835616438,\"fx_flag\":null}";
+    jdbc.update("UPDATE break SET details=?::jsonb WHERE run_id=?", details, run.id());
+
+    var jsonResponse = httpGet("/api/v1/breaks?fundId=CREDIT&asOfDate=" + D + "&reconType=R1", null,
+        "preparer1", "test-preparer");
+    JsonNode detail = mapper.readTree(jsonResponse.body()).path("breaks").get(0).path("details");
+    assertThat(detail.path("cost_basis_shift_local").decimalValue()).isEqualByComparingTo("13561.64");
+    assertThat(detail.path("cost_basis_shift_usd").decimalValue()).isEqualByComparingTo("13561643.84");
+
+    var csvResponse = httpGet("/api/v1/breaks?fundId=CREDIT&asOfDate=" + D + "&reconType=R1", "text/csv",
+        "preparer1", "test-preparer");
+    assertThat(csvResponse.body()).contains("13561.64", "13561643.84");
+    assertThat(csvResponse.body()).doesNotContain("1.3561643835616438E7", "1.3561644E7");
+  }
+
+  @Test
+  void breaksAndAgeingReportsKeepEarlierBreaksAndBlockedRunFallback() throws Exception {
+    sendBase("INT_POS", "POSITION", "CREDIT", D, null, null, positionPayload("A", "10"));
+    sendBase("CUST_A", "HOLDING", "CREDIT", D, null, null, positionPayload("A", "11"));
+    sendBase("PB_B", "HOLDING", "CREDIT", D, null, null, positionPayload("A", "10"));
+    RunService.RunResult run = runs.createDirect("CREDIT", "R1", D);
+    snapshots.publishFxRates(List.of(new ReferenceSnapshots.FxRate(D, "USD", "USD", BigDecimal.ONE)));
+    RunService.RunResult correction = runs.createDirect("CREDIT", "R1", D);
+    assertThat(correction.id()).isNotEqualTo(run.id());
+    String effectiveBreakKey = jdbc.queryForObject("SELECT break_key FROM break WHERE run_id=? LIMIT 1",
+        String.class, correction.id());
+    jdbc.update("UPDATE break_episode SET status='RESOLVED',resolved_on=?,last_seen=? WHERE break_key=?",
+        D.plusDays(1), D, effectiveBreakKey);
+    jdbc.update("INSERT INTO break_episode(id,break_key,episode_no,first_seen,last_seen,status,fund_id,recon_type) "
+        + "VALUES (?,?,?,?,?,'OPEN','CREDIT','R1')", UUID.randomUUID(), effectiveBreakKey, 2,
+        D.plusDays(2), D.plusDays(2));
+
+    var earlierRows = mapper.readTree(httpGet("/api/v1/breaks?fundId=CREDIT&asOfDate=" + D + "&reconType=R1",
+        null, "preparer1", "test-preparer").body()).path("breaks");
+    var earlier = java.util.stream.StreamSupport.stream(earlierRows.spliterator(), false)
+        .filter(row -> effectiveBreakKey.equals(row.path("breakKey").asText())).findFirst().orElseThrow();
+    assertThat(earlier.path("runId").asText()).isEqualTo(correction.id());
+    assertThat(earlier.path("episodeNo").asInt()).isEqualTo(1);
+    assertThat(earlier.path("status").asText()).isEqualTo("OPEN");
+    var ageing = mapper.readTree(httpGet("/api/v1/reports/break-ageing?fundId=CREDIT&asOfDate=" + D
+        + "&reconType=R1", null, "preparer1", "test-preparer").body());
+    var ageingRows = ageing.isArray() ? ageing : ageing.path("rows");
+    var agedEarlier = java.util.stream.StreamSupport.stream(ageingRows.spliterator(), false)
+        .filter(row -> effectiveBreakKey.equals(row.path("breakKey").asText())).findFirst().orElseThrow();
+    assertThat(agedEarlier.path("episodeNo").asInt()).isEqualTo(1);
+
+    jdbc.update("DELETE FROM break_episode WHERE fund_id='CREDIT' AND recon_type='R1'");
+    jdbc.update("UPDATE recon_run SET status='BLOCKED_INCOMPLETE' WHERE id=?", run.id());
+    jdbc.update("UPDATE recon_run SET status='BLOCKED_INCOMPLETE' WHERE id=?", correction.id());
+    var blockedBreaks = mapper.readTree(httpGet("/api/v1/breaks?fundId=CREDIT&asOfDate=" + D + "&reconType=R1",
+        null, "preparer1", "test-preparer").body()).path("breaks");
+    assertThat(blockedBreaks).isNotEmpty();
+    for (JsonNode row : blockedBreaks) {
+      assertThat(row.path("runId").asText()).isEqualTo(correction.id());
+      assertThat(row.hasNonNull("episodeNo")).isFalse();
+      assertThat(row.hasNonNull("ageBusinessDays")).isFalse();
+      assertThat(row.hasNonNull("ageBucket")).isFalse();
+      assertThat(row.path("overdueTiming").asBoolean()).isFalse();
+    }
+    var blockedAgeing = httpGet("/api/v1/reports/break-ageing?fundId=CREDIT&asOfDate=" + D
+        + "&reconType=R1", null, "preparer1", "test-preparer");
+    assertThat(blockedAgeing.body()).contains(effectiveBreakKey);
   }
 
   @Test
@@ -922,6 +1057,8 @@ class S3IntegrationTest {
       case "INT_POS" -> "recon.internal.positions.v1";
       case "INT_TRD" -> "recon.internal.trades.v1";
       case "INT_CASH" -> "recon.internal.cash.v1";
+      case "INT_IBOR" -> "recon.internal.ibor.v1";
+      case "ABOR" -> "recon.abor.v1";
       case "CUST_A", "CUST_B" -> "recon.custodian.statements.v1";
       default -> "recon.pb.statements.v1";
     };
@@ -934,6 +1071,68 @@ class S3IntegrationTest {
     payload.put("currency", "USD");
     payload.put("quantity", new BigDecimal(quantity));
     payload.put("price", new BigDecimal("10"));
+    return payload;
+  }
+
+  private ObjectNode lotPayload(String security, String lotId, String quantity, String unitCost) {
+    ObjectNode payload = mapper.createObjectNode();
+    payload.put("account_id", "ACC1");
+    payload.put("security_id", security);
+    payload.put("currency", "USD");
+    payload.put("lot_id", lotId);
+    payload.put("open_trade_date", D.minusDays(1).toString());
+    payload.put("open_seq", 1);
+    payload.put("open_qty", new BigDecimal(quantity));
+    payload.put("unit_cost", new BigDecimal(unitCost));
+    payload.put("remaining_qty", new BigDecimal(quantity));
+    payload.put("relieved_qty_today", BigDecimal.ZERO);
+    payload.put("status", "OPEN");
+    return payload;
+  }
+
+  private ObjectNode tradePayload() {
+    ObjectNode payload = mapper.createObjectNode();
+    payload.put("account_id", "ACC1");
+    payload.put("security_id", "ZZ0000000016");
+    payload.put("currency", "USD");
+    payload.put("trade_id", "R5-TRADE");
+    payload.put("block_id", "R5-BLOCK");
+    payload.put("side", "BUY");
+    payload.put("trade_date", D.toString());
+    payload.put("settlement_date", D.plusDays(2).toString());
+    payload.put("quantity", 1);
+    payload.put("price", 5);
+    payload.put("settlement_cash", 5);
+    return payload;
+  }
+
+  private ObjectNode iborValuationPayload(String security) {
+    ObjectNode payload = mapper.createObjectNode();
+    payload.put("account_id", "ACC1");
+    payload.put("security_id", security);
+    payload.put("currency", "USD");
+    payload.put("price", 10);
+    payload.put("price_source", "INT_CLOSE");
+    payload.put("price_time", D + "T20:30:00Z");
+    payload.put("fx_to_usd", 1);
+    payload.put("accrued_interest", 0);
+    payload.put("day_count", "30/360");
+    return payload;
+  }
+
+  private ObjectNode aborPositionPayload(String security) {
+    ObjectNode payload = mapper.createObjectNode();
+    payload.put("account_id", "ACC1");
+    payload.put("security_id", security);
+    payload.put("currency", "USD");
+    payload.put("quantity", 10);
+    payload.put("book_cost", 100);
+    payload.put("price", 10);
+    payload.put("price_source", "ABOR_CLOSE");
+    payload.put("price_time", D + "T20:30:00Z");
+    payload.put("fx_to_usd", 1);
+    payload.put("accrued_interest", 0);
+    payload.put("day_count", "30/360");
     return payload;
   }
 

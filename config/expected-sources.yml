@@ -1,22 +1,45 @@
 funds:
   - fundId: EQUITY_LS
     cutoffUtc: '22:00'
+    aborTradeCutoffUtc: '21:00'
+    reliefMethods:
+      ibor: FIFO
+      abor: FIFO
+      overrides:
+        - security: ZZ0000000016
+          abor: HIFO
     reconTypes:
       R1: [INT_POS, CUST_A, PB_A]
       R2A: [INT_CASH, CUST_A]
       R2B: [INT_CASH, INT_TRD, CUST_A]
       R3: [INT_TRD, PB_A]
+      R4: [INT_POS, INT_TRD, INT_IBOR, ABOR]
+      R5: [INT_TRD, INT_IBOR, ABOR]
   - fundId: GLOBAL_MACRO
     cutoffUtc: '22:15'
+    aborTradeCutoffUtc: '21:00'
+    reliefMethods:
+      ibor: FIFO
+      abor: FIFO
+      overrides: []
     reconTypes:
       R1: [INT_POS, CUST_B, PB_B]
       R2A: [INT_CASH, CUST_B]
       R2B: [INT_CASH, INT_TRD, CUST_B]
       R3: [INT_TRD, PB_B]
+      R4: [INT_POS, INT_TRD, INT_IBOR, ABOR]
+      R5: [INT_TRD, INT_IBOR, ABOR]
   - fundId: CREDIT
     cutoffUtc: '22:30'
+    aborTradeCutoffUtc: '21:00'
+    reliefMethods:
+      ibor: FIFO
+      abor: FIFO
+      overrides: []
     reconTypes:
       R1: [INT_POS, CUST_A, PB_B]
       R2A: [INT_CASH, CUST_A]
       R2B: [INT_CASH, INT_TRD, CUST_A]
       R3: [INT_TRD, PB_B]
+      R4: [INT_POS, INT_TRD, INT_IBOR, ABOR]
+      R5: [INT_TRD, INT_IBOR, ABOR]
