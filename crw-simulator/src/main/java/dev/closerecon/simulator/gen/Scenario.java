@@ -20,7 +20,27 @@ public record Scenario(
     List<String> afterCutoff,
     List<String> afterCutoffManifests,
     List<String> late,
-    List<String> lateManifests) {
+    List<String> lateManifests,
+    List<String> groundTruthChecks) {
+  public Scenario(
+      long seed,
+      List<String> records,
+      List<String> manifests,
+      List<String> groundTruth,
+      List<String> groundTruthRuns,
+      List<String> groundTruthEpisodes,
+      List<String> publishPlan,
+      List<String> corrections,
+      List<String> correctionManifests,
+      List<String> afterCutoff,
+      List<String> afterCutoffManifests,
+      List<String> late,
+      List<String> lateManifests) {
+    this(seed, records, manifests, groundTruth, groundTruthRuns, groundTruthEpisodes, publishPlan,
+        corrections, correctionManifests, afterCutoff, afterCutoffManifests, late, lateManifests,
+        List.of());
+  }
+
   public Scenario {
     records = List.copyOf(records);
     manifests = List.copyOf(manifests);
@@ -34,6 +54,7 @@ public record Scenario(
     afterCutoffManifests = List.copyOf(afterCutoffManifests);
     late = List.copyOf(late);
     lateManifests = List.copyOf(lateManifests);
+    groundTruthChecks = List.copyOf(groundTruthChecks);
   }
 
   public void writeTo(Path dir) throws IOException {
@@ -50,6 +71,7 @@ public record Scenario(
     write(dir.resolve("ground_truth_runs.csv"), groundTruthRuns);
     write(dir.resolve("ground_truth_episodes.csv"), groundTruthEpisodes);
     write(dir.resolve("publish_plan.csv"), publishPlan);
+    if (!groundTruthChecks.isEmpty()) write(dir.resolve("ground_truth_checks.csv"), groundTruthChecks);
   }
 
   public List<String> recordsFor(String phase) {

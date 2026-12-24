@@ -1114,7 +1114,7 @@ public final class SimulatorGenerator {
     }
   }
 
-  private static String isin(int value) {
+  static String isin(int value) {
     String prefix = "ZZ" + String.format("%09d", value);
     for (int d = 0; d < 10; d++) {
       String candidate = prefix + d;

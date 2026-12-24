@@ -1,5 +1,6 @@
 package dev.closerecon.service;
 
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -15,7 +16,19 @@ public final class TestDb {
     private TestDb() {
     }
 
+    /** The scheduler's first poll can still hold locks when a test starts, so a lock conflict is tried again. */
     public static void reset(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                truncate(jdbc, transactionManager);
+                return;
+            } catch (PessimisticLockingFailureException conflict) {
+                if (attempt == 5) throw conflict;
+            }
+        }
+    }
+
+    private static void truncate(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             jdbc.execute("SET LOCAL session_replication_role = replica");
             jdbc.execute(RESET_SQL);

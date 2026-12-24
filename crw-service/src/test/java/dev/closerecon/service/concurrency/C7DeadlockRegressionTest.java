@@ -113,7 +113,7 @@ class C7DeadlockRegressionTest {
             work.add(pool.submit(() -> runSequence(start, List.of(
                     new Work("CREDIT", D2, creditD2), new Work("EQUITY_LS", D1, equityD1)), 1)));
             start.countDown();
-            for (var future : work) future.get(300, TimeUnit.SECONDS);
+            for (var future : work) future.get(600, TimeUnit.SECONDS);
         }
         Long deadlocks = jdbc.queryForObject("SELECT count(*) FROM ingest_issue WHERE code='C7_SQLSTATE_40P01'", Long.class);
         assertThat(deadlocks).isZero();

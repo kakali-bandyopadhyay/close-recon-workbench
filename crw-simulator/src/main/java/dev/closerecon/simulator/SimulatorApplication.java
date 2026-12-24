@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.closerecon.core.hash.ContentHash;
 import dev.closerecon.simulator.gen.Scenario;
+import dev.closerecon.simulator.gen.BookScenarioGenerator;
 import dev.closerecon.simulator.gen.SimulatorGenerator;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,7 +22,8 @@ public final class SimulatorApplication {
 
   public static void main(String[] args) throws Exception {
     long seed = 42;
-    Path out = Path.of("runs", "sim", "42");
+    Path out = null;
+    String scenarioName = "standard";
     String bootstrap = null;
     String phase = null;
     boolean writeReference = false;
@@ -29,20 +31,27 @@ public final class SimulatorApplication {
       switch (args[i]) {
         case "--seed" -> seed = Long.parseLong(args[++i]);
         case "--out" -> out = Path.of(args[++i]);
+        case "--scenario" -> scenarioName = args[++i];
         case "--bootstrap" -> bootstrap = args[++i];
         case "--phase" -> phase = args[++i];
         case "--write-reference" -> writeReference = true;
         case "--help" -> {
           System.out.println(
-              "--seed N --out DIR [--write-reference] [--bootstrap HOST:PORT --phase"
+              "--scenario standard|books --seed N --out DIR [--write-reference] [--bootstrap HOST:PORT --phase"
                   + " BASE|CORRECTIONS|AFTER_CUTOFF|LATE]");
           return;
         }
         default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
       }
     }
+    if (!java.util.Set.of("standard", "books").contains(scenarioName))
+      throw new IllegalArgumentException("Unknown scenario: " + scenarioName);
+    boolean books = scenarioName.equals("books");
+    if (out == null) out = Path.of("runs", "sim", books ? "books-" + seed : "42");
     if (writeReference) SimulatorGenerator.writeReference(Path.of("config", "reference"), 42);
-    Scenario scenario = new SimulatorGenerator(Path.of("config")).generate(seed);
+    Scenario scenario = books
+        ? new BookScenarioGenerator(Path.of("config")).generate(seed)
+        : new SimulatorGenerator(Path.of("config")).generate(seed);
     scenario.writeTo(out);
     if (bootstrap != null) {
       if (phase == null) throw new IllegalArgumentException("--bootstrap requires --phase");
@@ -155,13 +164,16 @@ public final class SimulatorApplication {
     return new KafkaProducer<>(props);
   }
 
-  private static String topic(String source) {
+  public static String topic(String source) {
     return switch (source) {
       case "INT_POS" -> "recon.internal.positions.v1";
       case "INT_TRD" -> "recon.internal.trades.v1";
+      case "INT_IBOR" -> "recon.internal.ibor.v1";
+      case "ABOR" -> "recon.abor.v1";
       case "INT_CASH" -> "recon.internal.cash.v1";
       case "CUST_A", "CUST_B" -> "recon.custodian.statements.v1";
-      default -> "recon.pb.statements.v1";
+      case "PB_A", "PB_B" -> "recon.pb.statements.v1";
+      default -> throw new IllegalArgumentException("Unknown source: " + source);
     };
   }
 

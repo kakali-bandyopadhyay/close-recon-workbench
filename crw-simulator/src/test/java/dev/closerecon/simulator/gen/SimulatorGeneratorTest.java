@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import java.nio.charset.StandardCharsets;
 
@@ -49,6 +50,28 @@ class SimulatorGeneratorTest {
         assertThat(ContentHash.sha256(Files.readAllBytes(p)))
             .isEqualTo(ContentHash.sha256(Files.readAllBytes(y.resolve(p.getFileName()))));
     }
+  }
+
+  @Test
+  void standardSeed42OutputRemainsByteIdentical() throws Exception {
+    Map<String, String> expected = Map.ofEntries(
+        Map.entry("ground_truth_episodes.csv", "E2644738B66D0466F84737F6A8065E3538518398BDA45C3091A61BC9D0D91E92"),
+        Map.entry("ground_truth_runs.csv", "4A471F411B36858C65FD449361D3C78E10EA04123E9AD3A933756FCB09514D15"),
+        Map.entry("ground_truth.csv", "56EC2539D62685CB62D26D3E5899F3D7BA76B318DEB4566A2AAE1BD2B70DEF68"),
+        Map.entry("manifests_AFTER_CUTOFF.jsonl", "2CA03C9C2757471314DA80816E32898FFA3DD5DDC1255A179DFF4EDACE2D48E6"),
+        Map.entry("manifests_BASE.jsonl", "B0EFB4BBA989637DE2B43B6ECBC892954D389A6196DF0E5D46529421EAD3226D"),
+        Map.entry("manifests_CORRECTIONS.jsonl", "FEB894B7DF2B512C0CDDE07A98553F728E0441C6BD6FF2EEC78FD7BC7303684D"),
+        Map.entry("manifests_LATE.jsonl", "D3DE509325C68FDB53D17FC22C7AB5BBC20D28B75BE509050983DB23B00DD125"),
+        Map.entry("publish_plan.csv", "271D6C929A87E8144C025E3EC239F0A577EAAE01D862E050C68E21B4CEDDEEB7"),
+        Map.entry("records_AFTER_CUTOFF.jsonl", "545E2AFD266D7EA64FF920CB4028B1A41AA370FED77F90A85C0FA1FE9082663F"),
+        Map.entry("records_BASE.jsonl", "DD713150EA9B9B14EA4DB059D49F676F1B57D132AF06FF541FD6C9528D1E9864"),
+        Map.entry("records_CORRECTIONS.jsonl", "9789343ED2709A560455CFD646820679A8E2EE3026D88DAE7A6B7B553A692C25"),
+        Map.entry("records_LATE.jsonl", "4DDE3EDC438B5482CBFABCD9E45A3091F44499382877D6D35A7DAF77C40B3B79"));
+    Path output = Path.of("target", "standard-seed-42-hash-check");
+    generator.generate(42).writeTo(output);
+    expected.forEach((name, hash) -> assertThat(ContentHash.sha256(readBytes(output.resolve(name))))
+        .as(name).isEqualTo(hash.toLowerCase(java.util.Locale.ROOT)));
+    try (var files = Files.list(output)) { assertThat(files.count()).isEqualTo(expected.size()); }
   }
 
   @Test
