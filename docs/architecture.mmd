@@ -1,5 +1,5 @@
 flowchart TB
-  SIM[crw-simulator] --> FEEDS[[5 feed topics]]
+  SIM[crw-simulator] --> FEEDS[[7 feed topics]]
   SIM --> CTL[[recon.control.v1<br/>batch manifests]]
   subgraph SVC[crw-service]
     C[Feed consumers<br/>idempotent, manual ack] --> STG[(Immutable staging)]
@@ -8,8 +8,8 @@ flowchart TB
     STG --> CMP{Complete per fund,<br/>date and recon type?}
     MAN --> CMP
     CMP -- complete or cutoff --> RUN[Recon run<br/>content-hashed id]
-    RUN --> DQ[DQ checks] --> M[Matcher and<br/>break episodes]
-    M --> RES[(Runs, matches,<br/>breaks, episodes)]
+    RUN --> DQ[DQ checks] --> M[Matcher, tax lots, valuation<br/>and break episodes]
+    M --> RES[(Runs, matches,<br/>breaks, episodes,<br/>valuation bridges)]
     RES --> SO[Close versions<br/>and sign-off]
     STG -- late data after lock --> EX[Post-close<br/>exception]
     EX -- reopen or carry forward --> SO

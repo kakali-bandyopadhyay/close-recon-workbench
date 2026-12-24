@@ -618,26 +618,28 @@ public class ReconController {
         String owner = row.get("owner") == null ? "Trade Support" : row.get("owner").toString();
         String reason = row.get("reasonCode").toString();
         String bucket = row.get("ageBucket") == null ? null : row.get("ageBucket").toString();
-        String key = owner + "|" + reason + "|" + bucket;
-        SummaryTotal total = totals.computeIfAbsent(key, ignored -> new SummaryTotal(owner, reason, bucket));
+        String key = type + "|" + owner + "|" + reason + "|" + bucket;
+        SummaryTotal total = totals.computeIfAbsent(key, ignored -> new SummaryTotal(type, owner, reason, bucket));
         total.count++;
         if (row.get("usdEffectRaw") instanceof java.math.BigDecimal amount) total.effect = total.effect.add(amount);
         else total.withoutEffect++;
       }
-    List<Map<String, Object>> rows = totals.values().stream().map(total -> map(total.owner, "owner",
+    List<Map<String, Object>> rows = totals.values().stream().map(total -> map(total.reconType, "reconType", total.owner, "owner",
         total.reason, "reasonCode", total.bucket, "ageBucket", total.count, "count",
         roundMoney(total.effect), "usdEffect", total.withoutEffect, "withoutEffect")).toList();
-    return report(rows, List.of("owner", "reasonCode", "ageBucket", "count", "usdEffect", "withoutEffect"), request);
+    return report(rows, List.of("reconType", "owner", "reasonCode", "ageBucket", "count", "usdEffect", "withoutEffect"), request);
   }
 
   private static final class SummaryTotal {
+    final String reconType;
     final String owner;
     final String reason;
     final String bucket;
     long count;
     long withoutEffect;
     java.math.BigDecimal effect = java.math.BigDecimal.ZERO;
-    SummaryTotal(String owner, String reason, String bucket) {
+    SummaryTotal(String reconType, String owner, String reason, String bucket) {
+      this.reconType = reconType;
       this.owner = owner;
       this.reason = reason;
       this.bucket = bucket;

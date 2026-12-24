@@ -1,0 +1,12 @@
+flowchart TB
+  IL[Internal book<br/>open tax lots] --> R5{{R5 tax lots}}
+  AL[Accounting book<br/>open tax lots, book cost] --> R5
+  TR[Trades of the day] -- sales --> R5
+  TR -- after the accounting<br/>cutoff --> R4{{R4 position<br/>and valuation}}
+  IP[Internal book<br/>positions, prices, FX, accruals] --> R4
+  AP[Accounting book<br/>positions, prices, FX, accruals] --> R4
+  R5 --> B5[Lot breaks<br/>Relief-method mismatch<br/>Book-cost difference]
+  R4 --> B4[One break per component:<br/>quantity or timing, price,<br/>FX, accrual, invalid input]
+  R4 --> VB[(Market-value bridge<br/>per position)]
+  B5 --> EP[Episodes, age, owner team,<br/>commentary and sign-off]
+  B4 --> EP

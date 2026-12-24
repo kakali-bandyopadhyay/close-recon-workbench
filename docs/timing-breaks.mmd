@@ -1,0 +1,12 @@
+stateDiagram-v2
+  state "TIMING_EXPLAINED, age 0" as T
+  state "QTY_DIFF in the same episode, age 1" as Q
+  state "QTY_DIFF, overdue, age 2 or more" as O
+  state "Resolved" as R
+  [*] --> T: trade after the accounting cutoff explains the whole difference
+  T --> R: accounting book has the trade next business day
+  T --> Q: trade still missing next business day
+  Q --> R: trade arrives
+  Q --> O: still missing on the second business day
+  O --> R: trade arrives
+  note right of O: sign-off needs commentary, whatever the amount

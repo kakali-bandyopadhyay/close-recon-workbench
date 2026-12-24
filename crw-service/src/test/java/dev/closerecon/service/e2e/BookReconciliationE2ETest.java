@@ -184,12 +184,12 @@ class BookReconciliationE2ETest {
 
         String report = get("/api/v1/reports/ibor-abor-summary?fund=" + FUND + "&asOf=" + DAY_3, "text/csv").body();
         assertThat(report.replace("\"", "").lines()).containsExactlyInAnyOrder(
-                "owner,reasonCode,ageBucket,count,usdEffect,withoutEffect",
-                "Pricing,PRICE_DIFF,2-5,1,542.00,0", "Treasury,FX_RATE_DIFF,2-5,1,101.00,0",
-                "Trade Support,QTY_DIFF,2-5,1,5000.00,0",
-                "Fund Accounting,BOOK_COST_DIFF,2-5,1,5000.00,0", "Fund Accounting,BOOK_COST_DIFF,0-1,1,800.00,0",
-                "Trade Support,MISSING_EXTERNAL,2-5,1,5000.00,0", "Trade Support,MISSING_EXTERNAL,0-1,1,5800.00,0",
-                "Trade Support,MISSING_INTERNAL,0-1,1,5000.00,0");
+                "reconType,owner,reasonCode,ageBucket,count,usdEffect,withoutEffect",
+                "R4,Pricing,PRICE_DIFF,2-5,1,542.00,0", "R4,Treasury,FX_RATE_DIFF,2-5,1,101.00,0",
+                "R4,Trade Support,QTY_DIFF,2-5,1,5000.00,0",
+                "R5,Fund Accounting,BOOK_COST_DIFF,2-5,1,5000.00,0", "R5,Fund Accounting,BOOK_COST_DIFF,0-1,1,800.00,0",
+                "R5,Trade Support,MISSING_EXTERNAL,2-5,1,5000.00,0", "R5,Trade Support,MISSING_EXTERNAL,0-1,1,5800.00,0",
+                "R5,Trade Support,MISSING_INTERNAL,0-1,1,5000.00,0");
 
         for (LocalDate date : List.of(DAY_1, DAY_2, DAY_3)) {
             assertThat(blockingChecks(FUND, date)).as("blocking checks " + date).isEmpty();

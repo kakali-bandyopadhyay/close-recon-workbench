@@ -1,0 +1,7 @@
+flowchart TD
+  A[Lot breaks left in a position after matching] --> B{Sale today, methods differ,<br/>total quantity equal?}
+  B -- yes --> D[Take the internal lots before today's sales<br/>and relieve them with the accounting method]
+  D --> E{Every sale filled and<br/>every lot now matches?}
+  E -- yes --> F[One LOT_RELIEF_METHOD_MISMATCH<br/>replaces the lot breaks]
+  B -- no --> K[Lot breaks stay]
+  E -- no --> K
